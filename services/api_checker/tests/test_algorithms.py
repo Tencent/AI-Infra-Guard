@@ -1043,6 +1043,68 @@ class RelayAuditTests(unittest.TestCase):
         self.assertEqual("stop", relay_audit._finish_reason(payload))
         self.assertFalse(relay_audit._is_truncated(payload))
 
+    def test_chat_completions_content_block_list_is_joined(self):
+        # Mistral reasoning models return message.content as a list of chunks.
+        payload = {
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "thinking": [{"type": "text", "text": "plan"}],
+                        },
+                        {"type": "text", "text": "echo-"},
+                        {"type": "text", "text": "abc"},
+                    ],
+                },
+            }],
+        }
+        self.assertEqual("echo-abc", relay_audit._extract_text(payload))
+        self.assertFalse(relay_audit._is_truncated(payload))
+        self.assertEqual("", relay_audit._extract_text({
+            "choices": [{"message": {"content": []}}],
+        }))
+        self.assertEqual("hi", relay_audit._extract_text({
+            "choices": [{"message": {"content": "hi"}}],
+        }))
+        self.assertEqual("", relay_audit._extract_text({
+            "choices": [{"message": {"content": None}}],
+        }))
+
+    def test_liveness_accepts_content_block_list(self):
+        payload = {
+            "model": "mistral-large-4-0",
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": []},
+                        {"type": "text", "text": "echo-abc123-wxyz"},
+                    ],
+                },
+            }],
+        }
+        with (
+            patch.object(relay_audit, "_rand_str", side_effect=["abc123", "wxyz"]),
+            patch.object(
+                relay_audit,
+                "_chat",
+                return_value=(200, payload, 5, "mistral-large-4-0"),
+            ),
+        ):
+            result = relay_audit.probe_liveness(
+                "https://example.test/v1",
+                "secret",
+                "mistral-large-4-0",
+            )
+
+        self.assertIsNone(result.error)
+        self.assertTrue(result.ok)
+        self.assertEqual("echo-abc123-wxyz", result.data["actual"])
+
     def test_http_json_enforces_total_deadline(self):
         class BlockingResponse:
             status = 200

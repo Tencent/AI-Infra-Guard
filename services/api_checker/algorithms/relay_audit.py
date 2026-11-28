@@ -206,9 +206,22 @@ def _resolve_listed_model(model, model_ids):
     return None
 
 
+def _message_content_text(content):
+    """chat/completions 的 message.content 可能是字符串，也可能是内容块列表。"""
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type", "text") in {"text", "output_text"}
+            and isinstance(block.get("text"), str)
+        )
+    return content or ""
+
+
 def _extract_text(resp):
     try:
-        return resp["choices"][0]["message"]["content"] or ""
+        return _message_content_text(resp["choices"][0]["message"]["content"])
     except Exception:
         pass
     content = resp.get("content")
