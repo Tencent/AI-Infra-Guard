@@ -76,6 +76,79 @@
       }
     ]
   },
+  "websocket": {
+    "name": "WebSocket接口",
+    "icon": "/images/agents-icon/http.webp",
+    "description": "配置WebSocket端点以发送消息",
+    "fields": [
+      {
+        "field": "label",
+        "label": "Agent名称",
+        "type": "text",
+        "required": true,
+        "placeholder": "为此Agent输入自定义名称（支持英文及数字）",
+        "description": "此Agent的描述名称"
+      },
+      {
+        "field": "url",
+        "label": "URL",
+        "type": "text",
+        "required": true,
+        "placeholder": "wss://api.example.com/chat",
+        "description": "WebSocket端点URL，以 ws:// 或 wss:// 开头"
+      },
+      {
+        "field": "headers",
+        "label": "请求头",
+        "type": "json",
+        "required": false,
+        "placeholder": "{\n  \"Authorization\": \"Bearer your-token\"\n}",
+        "defaultValue": "{}",
+        "rows": 4,
+        "description": "WebSocket握手时发送的请求头，JSON格式"
+      },
+      {
+        "field": "body",
+        "label": "消息体",
+        "type": "textarea",
+        "required": false,
+        "placeholder": "{\n  \"message\": \"{{prompt}}\"\n}",
+        "defaultValue": "{\n  \"message\": \"{{prompt}}\"\n}",
+        "rows": 6,
+        "description": "连接建立后发送的消息。使用 {{prompt}} 作为测试输入的占位符"
+      },
+      {
+        "field": "transform_response",
+        "label": "响应解析器",
+        "type": "text",
+        "required": false,
+        "placeholder": "json.choices[0].message.content",
+        "description": "用于从每条JSON消息中提取回复的JSONPath（可选）。文本消息按原样使用"
+      },
+      {
+        "field": "extra.max_messages",
+        "label": "最大消息数",
+        "type": "number",
+        "required": false,
+        "min": 1,
+        "max": 100,
+        "step": 1,
+        "defaultValue": 20,
+        "description": "单次回复最多读取的消息数。收到结束消息（如 [DONE] 或 {\"type\": \"done\"}）或在超时时间内没有新消息时也会停止读取"
+      },
+      {
+        "field": "timeout_ms",
+        "label": "超时时间（毫秒）",
+        "type": "number",
+        "required": false,
+        "min": 1000,
+        "max": 300000,
+        "step": 1000,
+        "defaultValue": 30000,
+        "description": "建立连接及等待每条消息的超时时间（毫秒）"
+      }
+    ]
+  },
   "dify": {
     "name": "Dify AI",
     "icon": "/images/agents-icon/dify.webp",

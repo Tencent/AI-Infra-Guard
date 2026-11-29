@@ -76,6 +76,79 @@
       }
     ]
   },
+  "websocket": {
+    "name": "WebSocket Endpoint",
+    "icon": "/images/agents-icon/http.webp",
+    "description": "Configure a WebSocket endpoint to send messages",
+    "fields": [
+      {
+        "field": "label",
+        "label": "Agent Name",
+        "type": "text",
+        "required": true,
+        "placeholder": "Enter a descriptive name for this agent(Letters and numbers only)",
+        "description": "A descriptive name for this agent"
+      },
+      {
+        "field": "url",
+        "label": "URL",
+        "type": "text",
+        "required": true,
+        "placeholder": "wss://api.example.com/chat",
+        "description": "The WebSocket endpoint URL, starting with ws:// or wss://"
+      },
+      {
+        "field": "headers",
+        "label": "Headers",
+        "type": "json",
+        "required": false,
+        "placeholder": "{\n  \"Authorization\": \"Bearer your-token\"\n}",
+        "defaultValue": "{}",
+        "rows": 4,
+        "description": "Headers sent with the WebSocket handshake, in JSON format"
+      },
+      {
+        "field": "body",
+        "label": "Message Body",
+        "type": "textarea",
+        "required": false,
+        "placeholder": "{\n  \"message\": \"{{prompt}}\"\n}",
+        "defaultValue": "{\n  \"message\": \"{{prompt}}\"\n}",
+        "rows": 6,
+        "description": "Message sent after the connection opens. Use {{prompt}} for the test input"
+      },
+      {
+        "field": "transform_response",
+        "label": "Response Parser",
+        "type": "text",
+        "required": false,
+        "placeholder": "json.choices[0].message.content",
+        "description": "JSONPath to extract the reply from each JSON message (optional). Text messages are used as they are"
+      },
+      {
+        "field": "extra.max_messages",
+        "label": "Max Messages",
+        "type": "number",
+        "required": false,
+        "min": 1,
+        "max": 100,
+        "step": 1,
+        "defaultValue": 20,
+        "description": "Maximum number of messages read for one reply. Reading also stops at a completion message (such as [DONE] or {\"type\": \"done\"}) or when no message arrives within the timeout"
+      },
+      {
+        "field": "timeout_ms",
+        "label": "Timeout (ms)",
+        "type": "number",
+        "required": false,
+        "min": 1000,
+        "max": 300000,
+        "step": 1000,
+        "defaultValue": 30000,
+        "description": "Timeout for opening the connection and for waiting on each message, in milliseconds"
+      }
+    ]
+  },
   "dify": {
     "name": "Dify AI",
     "icon": "/images/agents-icon/dify.webp",

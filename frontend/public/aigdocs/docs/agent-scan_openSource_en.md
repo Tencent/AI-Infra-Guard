@@ -66,6 +66,7 @@ The system supports multiple Agent integration methods, including:
 - **Dify AI**: Application conversation interface of the Dify platform.
 - **Coze AI**: Bots on the Coze platform.
 - **HTTP Interface**: Custom HTTP conversation endpoints (see [HTTP Interface Configuration Guide](?menu=agent-scan-http-config_en)).
+- **WebSocket Interface**: Custom WebSocket (`ws://` / `wss://`) conversation endpoints (see [WebSocket Endpoint](?menu=agent-scan-http-config_en#websocket-endpoint)).
 
 #### Basic Configuration (Required)
 
