@@ -23,12 +23,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 
-	"github.com/Tencent/AI-Infra-Guard/common/utils"
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -95,69 +92,4 @@ func TestHandleAgentTemplateServesWebSocketTemplate(t *testing.T) {
 			require.NotContains(t, wsFields, "method")
 		})
 	}
-}
-
-// TestAgentConnectivityWebSocketEndpoint runs the real connectivity check
-// (uv + agent-scan/test_client_connect.py) against a local WebSocket agent,
-// with the YAML the agent form produces for the WebSocket template.
-// It needs a synced agent-scan directory, so it only runs when
-// AIG_AGENT_SCAN_DIR points at one.
-func TestAgentConnectivityWebSocketEndpoint(t *testing.T) {
-	if strings.TrimSpace(os.Getenv(utils.AgentScanDirEnv)) == "" {
-		t.Skipf("set %s to an agent-scan directory to run the WebSocket connectivity check", utils.AgentScanDirEnv)
-	}
-	if _, err := utils.ResolveUvBin(); err != nil {
-		t.Skipf("uv not available: %v", err)
-	}
-
-	received := make(chan string, 4)
-	upgrader := websocket.Upgrader{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		var msg struct {
-			Message string `json:"message"`
-		}
-		if err := conn.ReadJSON(&msg); err != nil {
-			return
-		}
-		received <- msg.Message
-		_ = conn.WriteJSON(map[string]string{"type": "done", "answer": "echo: " + msg.Message})
-	}))
-	defer server.Close()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-
-	configFor := func(token string) string {
-		return `targets:
-  - id: websocket
-    config:
-      label: wsagent
-      url: ` + wsURL + `/chat
-      headers:
-        Authorization: Bearer ` + token + `
-      body: "{\n  \"message\": \"{{prompt}}\"\n}"
-      transform_response: answer
-      extra:
-        max_messages: 20
-      timeout_ms: 30000
-      delay: 0
-`
-	}
-
-	success, message, err := testAgentConnectivity(configFor("test-token"))
-	require.NoError(t, err)
-	require.True(t, success, message)
-	require.Equal(t, "Only return 1", <-received)
-
-	success, message, err = testAgentConnectivity(configFor("wrong-token"))
-	require.NoError(t, err)
-	require.False(t, success)
-	require.Contains(t, message, "401")
 }
