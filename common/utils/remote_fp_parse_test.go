@@ -25,11 +25,10 @@ import (
 	"testing"
 )
 
-// TestLoadRemoteFingerPrintsSkipsUnparseableItem: one bad fingerprint from the
-// server must not take the agent down. The old code logged with Fatalf
-// (os.Exit) for an unparseable item; after the fix it is skipped. This returns
-// normally with zero fingerprints instead of killing the process.
-func TestLoadRemoteFingerPrintsSkipsUnparseableItem(t *testing.T) {
+// TestLoadRemoteFingerPrintsAllUnparseableReturnsError: when every item fails,
+// return a clear error instead of an empty set that upstream would report as
+// the misleading "没有指定指纹模板".
+func TestLoadRemoteFingerPrintsAllUnparseableReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// 123 cannot unmarshal into a FingerPrint, so InitFingerPrintFromData errors.
@@ -38,10 +37,52 @@ func TestLoadRemoteFingerPrintsSkipsUnparseableItem(t *testing.T) {
 	defer srv.Close()
 
 	fps, err := LoadRemoteFingerPrints(strings.TrimPrefix(srv.URL, "http://"))
+	if err == nil {
+		t.Fatal("expected an explicit error when every remote fingerprint fails")
+	}
+	if !strings.Contains(err.Error(), "全部解析失败") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if fps != nil {
+		t.Fatalf("no fingerprints should be returned, got %d", len(fps))
+	}
+}
+
+// TestLoadRemoteFingerPrintsKeepsValidItems: a malformed item and an item with
+// a valid-looking info block but a broken matcher must both be skipped, while
+// the good item alongside them survives.
+func TestLoadRemoteFingerPrintsKeepsValidItems(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"items":[
+			123,
+			{"info":{"name":"broken","severity":"info","metadata":{}},"http":[{"method":"GET","path":"/","matchers":["body=("]}]},
+			{"info":{"name":"demo","severity":"info","metadata":{}},"http":[{"method":"GET","path":"/","matchers":["body=\"x\""]}]}
+		],"total":3},"message":"ok"}`))
+	}))
+	defer srv.Close()
+
+	fps, err := LoadRemoteFingerPrints(strings.TrimPrefix(srv.URL, "http://"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(fps) != 0 {
-		t.Fatalf("unparseable fingerprint should be skipped, got %d", len(fps))
+	if len(fps) != 1 {
+		t.Fatalf("expected the valid fingerprint to survive, got %d", len(fps))
+	}
+	if fps[0].Info.Name != "demo" {
+		t.Fatalf("unexpected fingerprint: %q", fps[0].Info.Name)
+	}
+}
+
+// TestTruncateForLog: long malformed payloads must not flood the log.
+func TestTruncateForLog(t *testing.T) {
+	if got := truncateForLog("short", 10); got != "short" {
+		t.Fatalf("short input must be preserved, got %q", got)
+	}
+	if got := truncateForLog("0123456789", 10); got != "0123456789" {
+		t.Fatalf("input exactly at the limit must be preserved, got %q", got)
+	}
+	if got := truncateForLog("0123456789abc", 10); got != "0123456789..." {
+		t.Fatalf("unexpected truncation: %q", got)
 	}
 }

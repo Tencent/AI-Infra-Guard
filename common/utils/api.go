@@ -268,17 +268,41 @@ func LoadRemoteFingerPrints(hostname string) ([]parser.FingerPrint, error) {
 		return nil, err
 	}
 	fps := make([]parser.FingerPrint, 0)
-	for _, raw := range m.Data.FingerPrints {
+	skipped := 0
+	for i, raw := range m.Data.FingerPrints {
 		fp, err := parser.InitFingerPrintFromData(raw)
 		if err != nil {
 			// 单个指纹解析失败只应跳过该项。Fatalf 会调用 os.Exit(1)，
 			// 让服务端一条无法解析的指纹直接把整个 agent 进程杀掉。
-			gologger.WithError(err).Errorf("无法解析指纹模板，已跳过:%s", string(raw))
+			skipped++
+			var meta struct {
+				Info struct {
+					Name string `json:"name"`
+				} `json:"info"`
+			}
+			_ = json.Unmarshal(raw, &meta)
+			gologger.WithError(err).Errorf(
+				"无法解析远程指纹模板，已跳过: host=%q, index=%d, name=%q, raw=%q",
+				hostname, i, meta.Info.Name, truncateForLog(string(raw), 200))
 			continue
 		}
 		fps = append(fps, *fp)
 	}
+	if skipped > 0 && len(fps) == 0 {
+		// 全部失败时不返回空集合：上层 runner 遇到 len(fps)==0 会 Fatal
+		// “没有指定指纹模板”，掩盖真实原因。这里返回明确错误，让调用方
+		// 按正常错误路径处理并记录“远程指纹全部解析失败”。
+		return nil, fmt.Errorf("远程指纹全部解析失败: host=%s, total=%d", hostname, skipped)
+	}
 	return fps, nil
+}
+
+// truncateForLog 截断过长的原始数据，避免一条畸形指纹刷爆日志。
+func truncateForLog(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 func LoadRemoteVulStruct(api string) ([]json.RawMessage, error) {
