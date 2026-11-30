@@ -22,7 +22,6 @@ package httpx
 import (
 	"crypto/tls"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -111,7 +110,7 @@ func NewHttpx(options *HTTPOptions) (*HTTPX, error) {
 // Close, so a target that resets the connection mid-body leaked one
 // connection/file descriptor per attempt.
 func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
-	data, readErr := ioutil.ReadAll(body)
+	data, readErr := io.ReadAll(body)
 	closeErr := body.Close()
 	if readErr != nil {
 		return nil, readErr

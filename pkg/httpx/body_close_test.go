@@ -25,12 +25,18 @@ import (
 )
 
 type stubBody struct {
+	data     []byte
 	readErr  error
 	closeErr error
 	closed   bool
 }
 
 func (s *stubBody) Read(p []byte) (int, error) {
+	if len(s.data) > 0 {
+		n := copy(p, s.data)
+		s.data = s.data[n:]
+		return n, nil
+	}
 	if s.readErr != nil {
 		return 0, s.readErr
 	}
@@ -45,9 +51,10 @@ func (s *stubBody) Close() error {
 // TestReadAndCloseBodyClosesOnReadError: a mid-body reset must still close the
 // body, or the connection leaks.
 func TestReadAndCloseBodyClosesOnReadError(t *testing.T) {
-	body := &stubBody{readErr: errors.New("connection reset")}
-	if _, err := readAndCloseBody(body); err == nil {
-		t.Fatal("expected the read error to be returned")
+	readErr := errors.New("connection reset")
+	body := &stubBody{readErr: readErr}
+	if _, err := readAndCloseBody(body); !errors.Is(err, readErr) {
+		t.Fatalf("expected the read error, got %v", err)
 	}
 	if !body.closed {
 		t.Fatal("body was not closed after a read error")
@@ -57,20 +64,63 @@ func TestReadAndCloseBodyClosesOnReadError(t *testing.T) {
 // TestReadAndCloseBodyReturnsCloseError: a close failure on the successful read
 // path is still surfaced.
 func TestReadAndCloseBodyReturnsCloseError(t *testing.T) {
-	body := &stubBody{closeErr: errors.New("close failed")}
-	if _, err := readAndCloseBody(body); err == nil {
-		t.Fatal("expected the close error to be returned")
+	closeErr := errors.New("close failed")
+	body := &stubBody{closeErr: closeErr}
+	if _, err := readAndCloseBody(body); !errors.Is(err, closeErr) {
+		t.Fatalf("expected the close error, got %v", err)
 	}
 	if !body.closed {
 		t.Fatal("body should be marked closed")
 	}
 }
 
-// TestReadAndCloseBodySuccess: the normal path returns no error and closes.
+// TestReadAndCloseBodyPrefersReadError: when both the read and the close fail,
+// the read error is the primary cause and must win, while the body is still
+// closed.
+func TestReadAndCloseBodyPrefersReadError(t *testing.T) {
+	readErr := errors.New("connection reset")
+	closeErr := errors.New("close failed")
+	body := &stubBody{readErr: readErr, closeErr: closeErr}
+	_, err := readAndCloseBody(body)
+	if !errors.Is(err, readErr) {
+		t.Fatalf("expected the read error to win, got %v", err)
+	}
+	if errors.Is(err, closeErr) {
+		t.Fatal("close error must not shadow the read error")
+	}
+	if !body.closed {
+		t.Fatal("body was not closed when both operations failed")
+	}
+}
+
+// TestReadAndCloseBodyDiscardsPartialDataOnReadError: io.ReadAll can return
+// partial data together with an error; the helper must not hand half a body to
+// the caller as if it were complete.
+func TestReadAndCloseBodyDiscardsPartialDataOnReadError(t *testing.T) {
+	readErr := errors.New("connection reset")
+	body := &stubBody{data: []byte("partial"), readErr: readErr}
+	data, err := readAndCloseBody(body)
+	if !errors.Is(err, readErr) {
+		t.Fatalf("expected the read error, got %v", err)
+	}
+	if data != nil {
+		t.Fatalf("partial data must be discarded on a read error, got %q", data)
+	}
+	if !body.closed {
+		t.Fatal("body was not closed after a partial read error")
+	}
+}
+
+// TestReadAndCloseBodySuccess: the normal path returns the whole body, no
+// error, and closes it.
 func TestReadAndCloseBodySuccess(t *testing.T) {
-	body := &stubBody{}
-	if _, err := readAndCloseBody(body); err != nil {
+	body := &stubBody{data: []byte("hello")}
+	data, err := readAndCloseBody(body)
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if string(data) != "hello" {
+		t.Fatalf("expected body %q, got %q", "hello", data)
 	}
 	if !body.closed {
 		t.Fatal("body was not closed on success")
