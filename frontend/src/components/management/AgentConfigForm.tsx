@@ -368,14 +368,14 @@ const AgentConfigForm: React.FC<AgentConfigFormProps> = ({ templates, initialDat
              <span className="font-medium">{templates[provider]?.name}</span>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
             {providerOptions.map((key) => {
               const tpl = templates[key];
               const isSelected = provider === key;
               return (
                 <div 
                   key={key}
-                  className={`border rounded-lg p-3 cursor-pointer transition-all relative flex items-center gap-3 min-w-[200px] flex-1 ${
+                  className={`border rounded-lg p-3 cursor-pointer transition-all relative flex items-center gap-3 ${
                     isSelected 
                       ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500' 
                       : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'

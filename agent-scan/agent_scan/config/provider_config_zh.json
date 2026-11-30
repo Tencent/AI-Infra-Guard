@@ -78,7 +78,7 @@
   },
   "websocket": {
     "name": "WebSocket接口",
-    "icon": "/images/agents-icon/http.webp",
+    "icon": "/images/agents-icon/websocket.svg",
     "description": "配置WebSocket端点以发送消息",
     "fields": [
       {

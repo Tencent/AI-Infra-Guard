@@ -78,7 +78,7 @@
   },
   "websocket": {
     "name": "WebSocket Endpoint",
-    "icon": "/images/agents-icon/http.webp",
+    "icon": "/images/agents-icon/websocket.svg",
     "description": "Configure a WebSocket endpoint to send messages",
     "fields": [
       {
