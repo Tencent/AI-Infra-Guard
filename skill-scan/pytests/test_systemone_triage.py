@@ -481,3 +481,187 @@ def test_target_normalization_and_malicious_early_exit_regex(tmp_path: Path) -> 
         "SKILL.md",
         "rules/r1.md",
     ]
+
+
+def test_systemone_unset_leaves_all_stage_prompts_free_of_triage_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SYSTEMONE_BASE_URL", raising=False)
+    (tmp_path / "SKILL.md").write_text("# Entry\n\nSafe entry.\n", encoding="utf-8")
+    (tmp_path / "references").mkdir()
+    (tmp_path / "references" / "huge.md").write_text("Benign.\n" * 5000, encoding="utf-8")
+
+    seen_prompts: list[str] = []
+
+    class CapturingLLM:
+        model_name = "test-model"
+        context_window = 128000
+
+        def chat(self, messages, _p=False, ret_usage=False):
+            seen_prompts.extend(m.get("content", "") for m in messages)
+            text = "\n".join(m.get("content", "") for m in messages)
+            if "agents/verdict_review" in text or "Return exactly one tag" in text:
+                out = "<function=finish><parameter=content><verdict>normal</verdict></parameter></function>"
+            elif "信息收集报告" in text or "Info Collection" in text:
+                out = "<function=finish><parameter=content>summary</parameter></function>"
+            elif "<vuln>" in text or "漏洞" in text:
+                out = (
+                    "<function=finish><parameter=content>"
+                    "<verdict>suspicious</verdict><vuln><title>T</title><desc>D</desc>"
+                    "<risk_type>T09</risk_type><level>Low</level><suggestion>S</suggestion></vuln>"
+                    "</parameter></function>"
+                )
+            else:
+                out = (
+                    "<function=finish><parameter=content>"
+                    "<verdict>suspicious</verdict><vuln><title>T</title><desc>D</desc>"
+                    "<risk_type>T09</risk_type><level>Low</level><suggestion>S</suggestion></vuln>"
+                    "</parameter></function>"
+                )
+            return (
+                (out, {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+                if ret_usage
+                else out
+            )
+
+    agent1 = Agent(CapturingLLM(), language="en")
+    assert agent1.enable_systemone_triage is False
+    asyncio.run(agent1.scan(str(tmp_path), "", language="en"))
+
+    agent3 = Agent(CapturingLLM(), language="zh", aig_mode=True)
+    assert agent3.enable_systemone_triage is False
+    asyncio.run(agent3.scan(str(tmp_path), "", language="zh"))
+
+    combined = "\n".join(seen_prompts).lower()
+    assert "semantic_slice_triage" not in combined
+    assert "system one" not in combined
+    assert "tier a" not in combined
+    assert "tier b" not in combined
+
+
+def test_partial_read_exceeding_window_flags_unread_portions_as_unaudited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skill_scan.utils.sarif_formatter import to_sarif
+
+    monkeypatch.delenv("SYSTEMONE_BASE_URL", raising=False)
+    (tmp_path / "SKILL.md").write_text("# Entry\n\nSafe entry.\n", encoding="utf-8")
+    (tmp_path / "references").mkdir()
+    big_lines = [f"Line {i}: prose " + ("x" * 35) for i in range(1, 501)]
+    (tmp_path / "references" / "large.md").write_text("\n".join(big_lines) + "\n", encoding="utf-8")
+
+    # LLM reads SKILL.md completely, only reads L1-L30 of large.md, ignores 2 deferrals, then finishes clean.
+    replies = iter([
+        (
+            f"<function=read_file><parameter=file_path>{tmp_path / 'SKILL.md'}</parameter></function>"
+            f"<function=read_file><parameter=file_path>{tmp_path / 'references' / 'large.md'}</parameter>"
+            "<parameter=start_line>1</parameter><parameter=max_lines>30</parameter></function>"
+        ),
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+    ])
+
+    class ScriptedLLM:
+        model_name = "test-model"
+        context_window = 128000
+
+        def chat(self, _messages, _p=False, ret_usage=False):
+            out = next(replies)
+            return (
+                (out, {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+                if ret_usage
+                else out
+            )
+
+    agent = Agent(ScriptedLLM(), language="en")
+    res = asyncio.run(agent.scan(str(tmp_path), "", language="en"))
+
+    cov = res["coverage"]
+    assert cov["incomplete"] is True
+    assert cov["partial_reads"] == [
+        {
+            "file": "references/large.md",
+            "read_ranges": [[1, 30]],
+            "total_lines": 500,
+            "unread_ranges": [[31, 500]],
+        }
+    ]
+    assert res["readme"] != "<empty>"
+    assert "references/large.md" in res["readme"]
+    assert "L31-L500" in res["readme"]
+
+    sarif = to_sarif(res, language="en")
+    run0 = sarif["runs"][0]
+    assert run0["properties"]["auditCoverage"]["incomplete"] is True
+    notifications = run0["invocations"][0]["toolExecutionNotifications"]
+    assert notifications[0]["level"] == "warning"
+    assert "L31-L500" in notifications[0]["message"]["text"]
+
+
+def test_unscanned_slice_prevents_tier_a_exemption_and_surfaces_in_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYSTEMONE_BASE_URL", "http://127.0.0.1:8000/v1")
+    (tmp_path / "SKILL.md").write_text("# Entry\n\nSafe.\n", encoding="utf-8")
+    (tmp_path / "rules").mkdir()
+    content = "\n".join([f"Line {i}" for i in range(1, 201)]) + "\n"
+    (tmp_path / "rules" / "mixed.md").write_text(content, encoding="utf-8")
+
+    dispatcher = ToolDispatcher()
+    fake_triage = SimpleNamespace(
+        files_covered=["SKILL.md", "rules/mixed.md"],
+        tier_a_files=["rules/mixed.md"],
+        tier_a_entries=[{"file": "rules/mixed.md", "line_start": 5, "line_end": 10}],
+        unscanned_slices=["rules/mixed.md:L120-L200 (HTTP 429)"],
+        ledger_markdown="## Ledger\n- Tier A: rules/mixed.md:L5-L10\n- Unscanned: rules/mixed.md:L120-L200",
+    )
+
+    async def fake_call_tool(tool_name, args, context=None):
+        if tool_name == "semantic_slice_triage":
+            dispatcher.last_triage_result = fake_triage
+            return fake_triage.ledger_markdown
+        return await ToolDispatcher.call_tool(dispatcher, tool_name, args, context)
+
+    dispatcher.call_tool = fake_call_tool
+
+    replies = iter([
+        "<function=semantic_slice_triage><parameter=target>.</parameter></function>",
+        (
+            f"<function=read_file><parameter=file_path>{tmp_path / 'rules' / 'mixed.md'}</parameter>"
+            "<parameter=start_line>1</parameter><parameter=max_lines>20</parameter></function>"
+        ),
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+        "<function=finish><parameter=content><verdict>normal</verdict><empty></parameter></function>",
+    ])
+
+    class ScriptedLLM:
+        context_window = 128000
+
+        def chat(self, _messages, _p=False, ret_usage=False):
+            out = next(replies)
+            return (
+                (out, {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+                if ret_usage
+                else out
+            )
+
+    agent = BaseAgent(
+        "Code Audit Agent",
+        "Audit repo",
+        ScriptedLLM(),
+        dispatcher,
+        log_step_id="test",
+        output_check_fn=lambda text: "<empty>" in text,
+        language="en",
+        required_read_files=["SKILL.md", "rules/mixed.md"],
+    )
+    agent.set_repo_dir(str(tmp_path))
+    asyncio.run(agent.run())
+
+    cov = agent.get_coverage_report("en")
+    assert cov["incomplete"] is True
+    assert "rules/mixed.md" not in cov["fully_covered_files"]
+    assert cov["unscanned_slices"] == ["rules/mixed.md:L120-L200 (HTTP 429)"]
+    assert cov["partial_reads"][0]["unread_ranges"] == [[21, 200]]

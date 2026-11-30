@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import inspect
 import re
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from skill_scan.utils.parse import RAW_BODY_ARG
 
@@ -288,13 +289,13 @@ def filter_allowed_args(func, args: dict[str, Any]) -> dict[str, Any]:
 
 def prepare_tool_call(
     tool_name: str,
-    args: Optional[dict[str, Any]],
+    args: dict[str, Any] | None,
     context: Any,
     *,
     get_tool,
     known_names: Iterable[str],
     available_prompt_tools: Iterable[str],
-) -> tuple[str, dict[str, Any], Optional[str]]:
+) -> tuple[str, dict[str, Any], str | None]:
     """Return (canonical_name, kwargs, error). error is set when the call cannot run."""
     incoming = dict(args or {})
     canonical = canonicalize_tool_name(tool_name, known_names)

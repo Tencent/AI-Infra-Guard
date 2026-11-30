@@ -16,11 +16,18 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
+from __future__ import annotations
+
 import inspect
-from typing import Any, Dict, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from skill_scan.tools.call_compat import prepare_tool_call
-from skill_scan.tools.registry import get_tool_by_name, get_tool_names, get_tools_prompt, needs_context
+from skill_scan.tools.registry import (
+    get_tool_by_name,
+    get_tool_names,
+    get_tools_prompt,
+    needs_context,
+)
 from skill_scan.utils.loging import logger
 from skill_scan.utils.systemone_triage import is_systemone_enabled
 
@@ -65,7 +72,7 @@ class ToolDispatcher:
         return get_tools_prompt(self._active_tools())
 
     async def call_tool(
-        self, tool_name: str, args: Dict[str, Any], context: Optional["ToolContext"] = None
+        self, tool_name: str, args: dict[str, Any], context: ToolContext | None = None
     ) -> str:
         """Unified call entry point.
 

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import uuid
+from typing import Any
 
 from skill_scan.tools.dispatcher import ToolDispatcher
 from skill_scan.utils.aig_logger import mcpLogger
@@ -71,7 +72,11 @@ class BaseAgent:
         self._coverage_nudges = 0
         self._max_coverage_nudges = 2
         self._triaged_tier_a_ranges: dict[str, list[tuple[int, int]]] = {}
+        self._triaged_unscanned_files: set[str] = set()
+        self._triaged_unscanned_slices: list[str] = []
         self._read_ranges_by_file: dict[str, list[tuple[int, int]]] = {}
+        self._known_total_lines: dict[str, int] = {}
+        self._partial_read_files: set[str] = set()
         # loop control
         self.iter = 0
         self.max_iter = 80
@@ -597,6 +602,25 @@ class BaseAgent:
         merged = cls._merge_spans(spans)
         return merged[0][0] <= 1 and merged[0][1] >= total_lines
 
+    @classmethod
+    def _compute_unread_spans(
+        cls, spans: list[tuple[int, int]], total_lines: int
+    ) -> list[tuple[int, int]]:
+        if total_lines <= 0:
+            return []
+        merged = cls._merge_spans(spans)
+        if not merged:
+            return [(1, total_lines)]
+        unread: list[tuple[int, int]] = []
+        cursor = 1
+        for s, e in merged:
+            if s > cursor:
+                unread.append((cursor, min(total_lines, s - 1)))
+            cursor = max(cursor, e + 1)
+        if cursor <= total_lines:
+            unread.append((cursor, total_lines))
+        return unread
+
     def _is_tier_a_ranges_covered(self, rel: str) -> bool:
         needed = getattr(self, "_triaged_tier_a_ranges", {}).get(rel, [])
         if not needed:
@@ -625,10 +649,26 @@ class BaseAgent:
         if tier_a_ranges is None:
             tier_a_ranges = {}
             self._triaged_tier_a_ranges = tier_a_ranges
+        unscanned_files_set = getattr(self, "_triaged_unscanned_files", None)
+        if unscanned_files_set is None:
+            unscanned_files_set = set()
+            self._triaged_unscanned_files = unscanned_files_set
+        unscanned_slices_list = getattr(self, "_triaged_unscanned_slices", None)
+        if unscanned_slices_list is None:
+            unscanned_slices_list = []
+            self._triaged_unscanned_slices = unscanned_slices_list
         read_ranges = getattr(self, "_read_ranges_by_file", None)
         if read_ranges is None:
             read_ranges = {}
             self._read_ranges_by_file = read_ranges
+        total_lines_map = getattr(self, "_known_total_lines", None)
+        if total_lines_map is None:
+            total_lines_map = {}
+            self._known_total_lines = total_lines_map
+        partial_files = getattr(self, "_partial_read_files", None)
+        if partial_files is None:
+            partial_files = set()
+            self._partial_read_files = partial_files
 
         low_name = (tool_name or "").strip().lower()
         args = tool_args if isinstance(tool_args, dict) else {}
@@ -644,11 +684,16 @@ class BaseAgent:
             triage = getattr(dispatcher, "last_triage_result", None)
             if triage is None:
                 return
+            unscanned_raw = list(getattr(triage, "unscanned_slices", []) or [])
+            for item in unscanned_raw:
+                if item and item not in unscanned_slices_list:
+                    unscanned_slices_list.append(item)
             unscanned_files = {
                 u.split(":L", 1)[0].strip().replace("\\", "/").lstrip("./")
-                for u in getattr(triage, "unscanned_slices", [])
+                for u in unscanned_raw
                 if ":L" in u
             }
+            unscanned_files_set.update(unscanned_files)
             for entry in getattr(triage, "tier_a_entries", []):
                 rel = str(entry.get("file", "")).replace("\\", "/").lstrip("./")
                 if rel:
@@ -665,16 +710,17 @@ class BaseAgent:
                 norm = str(rel).replace("\\", "/").lstrip("./")
                 if norm and norm not in flagged_set:
                     read_set.add(norm)
+                    partial_files.discard(norm)
             for rel in sorted(flagged_set):
                 if rel and rel not in required:
                     required.append(rel)
-                if rel in read_set and not self._is_tier_a_ranges_covered(rel):
+                if rel in read_set and (
+                    rel in unscanned_files_set or not self._is_tier_a_ranges_covered(rel)
+                ):
                     read_set.discard(rel)
             return
 
         if low_name == "read_file":
-            if not required:
-                return
             raw_path = str(args.get("file_path") or args.get("path") or "").strip()
             if not raw_path:
                 return
@@ -696,30 +742,133 @@ class BaseAgent:
             except ValueError:
                 s_line, e_line, t_lines, size_b = 1, 0, 0, 0
 
+            if t_lines > 0:
+                total_lines_map[rel] = max(total_lines_map.get(rel, 0), t_lines)
+            known_total = total_lines_map.get(rel, t_lines)
             if e_line >= s_line and e_line > 0:
                 read_ranges.setdefault(rel, []).append((s_line, e_line))
 
             is_full_read = (
                 not truncated
                 and s_line <= 1
-                and (t_lines == 0 or e_line >= t_lines)
+                and (known_total == 0 or e_line >= known_total)
             )
-            if is_full_read or self._spans_cover_full_file(read_ranges.get(rel, []), t_lines):
+            if is_full_read or self._spans_cover_full_file(
+                read_ranges.get(rel, []), known_total
+            ):
                 read_set.add(rel)
-            elif rel in tier_a_ranges and self._is_tier_a_ranges_covered(rel):
+                partial_files.discard(rel)
+            elif (
+                rel in tier_a_ranges
+                and rel not in unscanned_files_set
+                and self._is_tier_a_ranges_covered(rel)
+            ):
                 read_set.add(rel)
+                partial_files.discard(rel)
             elif (
                 size_b <= 12000
                 and not truncated
                 and not args.get("start_line")
                 and not args.get("max_lines")
+                and known_total == 0
             ):
                 read_set.add(rel)
-            else:
+                partial_files.discard(rel)
+            elif truncated or s_line > 1 or (known_total > 0 and e_line < known_total):
+                if rel not in read_set:
+                    partial_files.add(rel)
                 logger.info(
-                    f"Partial read on {rel} (L{s_line}-L{e_line}/{t_lines}, "
+                    f"Partial read on {rel} (L{s_line}-L{e_line}/{known_total}, "
                     f"truncated={truncated}, size={size_b}) does not satisfy full coverage."
                 )
+
+    def get_coverage_report(self, language: str | None = None) -> dict[str, Any]:
+        """Summarize unaudited required files, partial-read gaps, and unscanned slices."""
+        required = list(getattr(self, "_required_read_files", None) or [])
+        read_set = set(getattr(self, "_read_files", None) or set())
+        partial_set = set(getattr(self, "_partial_read_files", None) or set()) - read_set
+        read_ranges = getattr(self, "_read_ranges_by_file", None) or {}
+        total_lines_map = getattr(self, "_known_total_lines", None) or {}
+        unscanned_slices = [
+            s
+            for s in (getattr(self, "_triaged_unscanned_slices", None) or [])
+            if s.split(":L", 1)[0].strip().replace("\\", "/").lstrip("./") not in read_set
+        ]
+
+        partial_reads: list[dict[str, Any]] = []
+        for rel in sorted(partial_set):
+            merged = self._merge_spans(read_ranges.get(rel, []))
+            t_lines = int(total_lines_map.get(rel) or 0)
+            unread = self._compute_unread_spans(merged, t_lines)
+            partial_reads.append(
+                {
+                    "file": rel,
+                    "read_ranges": [[s, e] for s, e in merged],
+                    "total_lines": t_lines,
+                    "unread_ranges": [[s, e] for s, e in unread],
+                }
+            )
+
+        unaudited_files = [
+            req for req in required if req not in read_set and req not in partial_set
+        ]
+        incomplete = bool(unaudited_files or partial_reads or unscanned_slices)
+        lang = language or getattr(self, "language", "zh")
+        warning = ""
+        if incomplete:
+            parts: list[str] = []
+            if partial_reads:
+                details = []
+                for entry in partial_reads:
+                    read_str = ", ".join(f"L{s}-L{e}" for s, e in entry["read_ranges"]) or "none"
+                    if entry["unread_ranges"]:
+                        unread_str = ", ".join(f"L{s}-L{e}" for s, e in entry["unread_ranges"])
+                    else:
+                        unread_str = "truncated tail"
+                    total_str = f" of {entry['total_lines']}" if entry["total_lines"] else ""
+                    details.append(
+                        f"`{entry['file']}` (read {read_str}{total_str}; unaudited: {unread_str})"
+                    )
+                label = (
+                    "Partially read oversized files (unread portions NOT audited)"
+                    if lang == "en"
+                    else "局部读取的超长文件（其余区段未审计）"
+                )
+                parts.append(f"- {label}: {'; '.join(details)}")
+            if unaudited_files:
+                files_str = ", ".join(f"`{f}`" for f in unaudited_files)
+                label = (
+                    "Required files never fully read or triaged (unaudited)"
+                    if lang == "en"
+                    else "未完整读取或切片覆盖的必查文件（未审计）"
+                )
+                parts.append(f"- {label}: {files_str}")
+            if unscanned_slices:
+                slices_str = "; ".join(f"`{s}`" for s in unscanned_slices[:10])
+                if len(unscanned_slices) > 10:
+                    slices_str += f" (+{len(unscanned_slices) - 10} more)"
+                label = (
+                    "Unscanned triage slices not verified by read_file (unaudited)"
+                    if lang == "en"
+                    else "未由 read_file 核验的失败切片（未审计）"
+                )
+                parts.append(f"- {label}: {slices_str}")
+            header = (
+                "## Unaudited Coverage Notice"
+                if lang == "en"
+                else "## 未完整审计范围说明"
+            )
+            warning = f"{header}\n" + "\n".join(parts)
+
+        return {
+            "incomplete": incomplete,
+            "required_files": required,
+            "fully_covered_files": sorted(read_set),
+            "unaudited_files": unaudited_files,
+            "partial_reads": partial_reads,
+            "unscanned_slices": unscanned_slices,
+            "warning": warning,
+        }
 
     def _missing_required_reads_for_conclusion(self, candidate_text: str) -> list[str]:
         """Return unread required files if attempting to finish clean without full coverage."""

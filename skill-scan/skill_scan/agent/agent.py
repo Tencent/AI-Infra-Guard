@@ -380,12 +380,49 @@ def _snapshot_llm_usage(llm: Any, specialized_llms: dict | None) -> dict[str, in
     return totals
 
 
+def _aggregate_triage_usage(triage_history: list[Any] | None) -> dict[str, Any]:
+    """Aggregate token and cost metrics recorded by System One triage calls."""
+    totals: dict[str, Any] = {
+        "calls": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "uncached_prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "usage_missing_calls": 0,
+        "cost_usd": 0.0,
+    }
+    if not triage_history:
+        return totals
+    cost_sum = 0.0
+    for entry in triage_history:
+        stats = entry.get("stats") if isinstance(entry, dict) else getattr(entry, "stats", None)
+        if not isinstance(stats, dict):
+            continue
+        calls = int(stats.get("calls") or 0)
+        errors = int(stats.get("errors") or 0)
+        inp = int(stats.get("input_tokens") or 0)
+        out = int(stats.get("output_tokens") or 0)
+        totals["calls"] += calls
+        totals["prompt_tokens"] += inp
+        totals["uncached_prompt_tokens"] += inp
+        totals["completion_tokens"] += out
+        totals["total_tokens"] += inp + out
+        totals["usage_missing_calls"] += errors
+        try:
+            cost_sum += float(stats.get("cost_usd") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    totals["cost_usd"] = round(cost_sum, 8)
+    return totals
+
+
 def _build_scan_token_usage(
     before: dict[str, int],
     after: dict[str, int],
-    semantic_usage: dict[str, int] | None = None,
+    triage_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build per-scan token usage summary with semantic-slice breakdown."""
+    """Build per-scan token usage summary with main-pipeline and triage breakdown."""
     usage_keys = (
         "calls",
         "prompt_tokens",
@@ -395,21 +432,43 @@ def _build_scan_token_usage(
         "total_tokens",
         "usage_missing_calls",
     )
-    usage: dict[str, Any] = {
+    main_pipeline = {
         key: max(0, after.get(key, 0) - before.get(key, 0))
         for key in usage_keys
     }
     sem = (
-        dict(semantic_usage)
-        if isinstance(semantic_usage, dict)
-        else {key: 0 for key in usage_keys}
+        dict(triage_usage)
+        if isinstance(triage_usage, dict)
+        else {**{key: 0 for key in usage_keys}, "cost_usd": 0.0}
     )
-    usage["semantic_slice"] = sem
-    usage["main_pipeline"] = {
-        key: max(0, usage[key] - int(sem.get(key) or 0))
+    usage: dict[str, Any] = {
+        key: main_pipeline[key] + int(sem.get(key) or 0)
         for key in usage_keys
     }
+    usage["semantic_slice"] = sem
+    usage["systemone_triage"] = sem
+    usage["main_pipeline"] = main_pipeline
+    usage["systemone_cost_usd"] = float(sem.get("cost_usd") or 0.0)
     return usage
+
+
+def _apply_coverage_notice(
+    result_meta: dict[str, Any], coverage: dict[str, Any] | None
+) -> None:
+    """Attach coverage metadata and explicitly flag unread portions in the report."""
+    if not isinstance(coverage, dict):
+        return
+    result_meta["coverage"] = coverage
+    if not coverage.get("incomplete"):
+        return
+    warning = str(coverage.get("warning") or "").strip()
+    if warning:
+        logger.warning(f"Audit finished with incomplete coverage:\n{warning}")
+        existing = str(result_meta.get("readme") or "").strip()
+        if not existing or existing == "<empty>":
+            result_meta["readme"] = warning
+        else:
+            result_meta["readme"] = f"{existing}\n\n{warning}"
 
 
 class ScanStage:
@@ -438,6 +497,7 @@ class ScanPipeline:
     def __init__(self, agent_wrapper: "Agent"):
         self.agent_wrapper = agent_wrapper
         self.results: dict[str, str] = {}
+        self.last_coverage_report: dict[str, Any] | None = None
 
     async def execute_stage(
         self,
@@ -490,6 +550,27 @@ class ScanPipeline:
                     "1. 中小规模 Skill 或以可执行代码为主的仓库，直接用 `read_file` / `grep` 通读 `SKILL.md` 与脚本即可，无需强行调用切片。\n"
                     "2. 仅当面对大量渐进式文档（>= 6 个文档且总计 >= 20k 字节）或超长单文档（> 24k 字节，单次 `read_file` 会截断）且尚未手动通读子文档时，先调用一次 `semantic_slice_triage(target=\".\", granularity=\"coarse\")`（若已读 `SKILL.md`，只传未读目录如 `target=\"references\"` / `\"rules\"`），避免重复扫描。\n"
                     "3. 切片返回后，仅针对 `SKILL.md`、可执行脚本、Tier A 命中文件/行区间（大文件可用 `start_line`/`max_lines` 带上下文精读）以及 `unscanned_slices`（Option A 兜底）调用 `read_file` 核验。当 `unscanned_count=0` 时，无需逐个重读 Tier B 良性/参考文档；若 Tier A=0、unscanned=0 且入口与脚本无异常，可直接收敛结论。"
+                )
+
+        has_systemone_ctx = isinstance(context_data, dict) and any(
+            "System One" in str(k) for k in context_data
+        )
+        if stage.template == "agents/verdict_review" and (triage_enabled or has_systemone_ctx):
+            if stage.language == "en":
+                instruction += (
+                    "\n6. If the upstream draft or Rhetoric-Free Behavior Ledger (System One) contains "
+                    "Tier A / Tier B primitives from `semantic_slice_triage` "
+                    "(Trigger / DataSource / ActionSink / StealthOverride), treat them strictly as "
+                    "unverified behavioral clues rather than grounds for severity escalation. Read the "
+                    "full surrounding context and cross-file call chains independently; mark benign tests, "
+                    "documentation examples, or controlled normal capabilities as normal."
+                )
+            else:
+                instruction += (
+                    "\n6. 若上游草稿或“去修辞行为原语清单（System One）”包含 `semantic_slice_triage` 提取的 "
+                    "Tier A / Tier B 行为原语（Trigger / DataSource / ActionSink / StealthOverride）：这些原语仅代表"
+                    "剥离修辞后的客观行为线索，本身不能作为定性或升级依据。必须通读对应文件的完整上下文与跨文件调用链"
+                    "独立裁决；若完整上下文表明其属于未执行的测试样例、文档说明或受控正常能力，应判为 normal。"
                 )
 
         # Append the English directive
@@ -590,6 +671,10 @@ class ScanPipeline:
 
         result = await agent.run()
         self.results[stage.name] = result
+        if stage.template == "agents/code_audit" and callable(
+            getattr(agent, "get_coverage_report", None)
+        ):
+            self.last_coverage_report = agent.get_coverage_report(stage.language)
         return result
 
 
@@ -643,7 +728,7 @@ class Agent:
         Non-AIG mode: single-stage Code Audit → <vuln> XML.
         AIG mode: Info Collection → Code Audit → Vulnerability Review.
         """
-        self.last_semantic_report = None
+        self.pipeline.last_coverage_report = None
         usage_before = _snapshot_llm_usage(self.llm, self.specialized_llms)
         result_meta = {
             "readme": "",
@@ -711,13 +796,15 @@ class Agent:
             return result_meta
 
         self.dispatcher.last_triage_result = None
+        if isinstance(getattr(self.dispatcher, "triage_history", None), list):
+            self.dispatcher.triage_history.clear()
         if self.aig_mode:
             scan_res = await self._scan_three_stage(repo_dir, prompt, language, result_meta)
         else:
             scan_res = await self._scan_single_stage(repo_dir, prompt, language, result_meta)
         usage_after = _snapshot_llm_usage(self.llm, self.specialized_llms)
-        sem_usage = getattr(self.last_semantic_report, "token_usage", None)
-        token_usage = _build_scan_token_usage(usage_before, usage_after, sem_usage)
+        triage_usage = _aggregate_triage_usage(getattr(self.dispatcher, "triage_history", None))
+        token_usage = _build_scan_token_usage(usage_before, usage_after, triage_usage)
         scan_res["token_usage"] = token_usage
         logger.info(
             f"Token usage: calls={token_usage['calls']} "
@@ -725,8 +812,8 @@ class Agent:
             f"cached={token_usage['cached_tokens']} "
             f"completion={token_usage['completion_tokens']} "
             f"total={token_usage['total_tokens']} "
-            f"(semantic_slice={token_usage['semantic_slice']['total_tokens']}, "
-            f"slice_cached={token_usage['semantic_slice'].get('cached_tokens', 0)})"
+            f"(systemone_triage={token_usage['systemone_triage']['total_tokens']}, "
+            f"cost_usd=${token_usage['systemone_cost_usd']:.6f})"
         )
         mcpLogger.result_update(scan_res)
         return scan_res
@@ -843,6 +930,7 @@ class Agent:
                 "results": vuln_results,
             }
         )
+        _apply_coverage_notice(result_meta, getattr(self.pipeline, "last_coverage_report", None))
         return result_meta
 
     async def _scan_three_stage(
@@ -971,6 +1059,7 @@ class Agent:
                 "results": vuln_results,
             }
         )
+        _apply_coverage_notice(result_meta, getattr(self.pipeline, "last_coverage_report", None))
         return result_meta
 
     async def close(self):
