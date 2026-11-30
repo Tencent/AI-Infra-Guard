@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/AI-Infra-Guard/common/fingerprints/parser"
+	"github.com/Tencent/AI-Infra-Guard/internal/mcp"
 	"github.com/Tencent/AI-Infra-Guard/pkg/vulstruct"
 )
 
@@ -128,6 +129,28 @@ func main() {
 				failCount++
 			} else {
 				fmt.Printf("  ✅  PASS  [vuln rule]   %s\n", file)
+				passCount++
+			}
+		case "mcp":
+			plugin, err := mcp.NewYAMLPlugin(file)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [mcp rule]    %s\n      └─ %v\n", file, err)
+				hasError = true
+				failCount++
+			} else if strings.TrimSpace(plugin.Info.ID) == "" {
+				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [mcp rule]    %s\n      └─ missing required 'info.id' field\n", file)
+				hasError = true
+				failCount++
+			} else if strings.TrimSpace(plugin.Info.Name) == "" {
+				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [mcp rule]    %s\n      └─ missing required 'info.name' field\n", file)
+				hasError = true
+				failCount++
+			} else if strings.TrimSpace(plugin.PromptTemplate) == "" {
+				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [mcp rule]    %s\n      └─ missing required 'prompt_template' field\n", file)
+				hasError = true
+				failCount++
+			} else {
+				fmt.Printf("  ✅  PASS  [mcp rule]    %s\n", file)
 				passCount++
 			}
 		}
@@ -238,6 +261,10 @@ func categorizeFile(file string) string {
 	if strings.Contains(normalized, "data/vuln/") || strings.Contains(normalized, "data/vuln_en/") ||
 		strings.HasPrefix(normalized, "vuln/") || strings.HasPrefix(normalized, "vuln_en/") {
 		return "vuln"
+	}
+
+	if strings.Contains(normalized, "data/mcp/") || strings.HasPrefix(normalized, "mcp/") {
+		return "mcp"
 	}
 
 	return ""

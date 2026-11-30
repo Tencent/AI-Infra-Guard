@@ -91,6 +91,27 @@ func TestFindCaseInsensitivePathCollisions(t *testing.T) {
 	}
 }
 
+func TestCategorizeFile(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"mcp rule", filepath.Join("data", "mcp", "mcp_insecure_tls.yaml"), "mcp"},
+		{"mcp rule relative root", "data/mcp/mcp_oauth_token_handling.yaml", "mcp"},
+		{"fingerprint", filepath.Join("data", "fingerprints", "anythingllm.yaml"), "fingerprint"},
+		{"vuln", filepath.Join("data", "vuln", "dify", "CVE-2026-41947.yaml"), "vuln"},
+		{"unrelated", filepath.Join("docs", "design.yaml"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := categorizeFile(tt.path); got != tt.want {
+				t.Fatalf("categorizeFile(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestIsValidSeverity(t *testing.T) {
 	tests := []struct {
 		name     string

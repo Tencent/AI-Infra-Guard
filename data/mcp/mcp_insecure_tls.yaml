@@ -32,7 +32,7 @@ prompt_template: |
 
   ## Strict Judgment Standards
   - **Loopback / local dev**: Do not report cleartext to `127.0.0.1`/`localhost`/`[::1]` or a unix socket that stays on-host.
-  - **Proper CA bundle / pinning**: Do not report `verify=<pinned CA>` or a configured custom trust store, or when certificate pinning is actually enforced.
+  - **Verification still enabled (custom CA / pinning)**: Do not report when certificate verification remains enabled and the client trusts the certificate via a pinned CA, a configured CA bundle (`verify=<path>`, `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE`), or a custom trust manager that loads an internal/self-signed root and still verifies the chain. The finding is disabled or downgraded verification, not "the certificate is not publicly trusted". If `verify=False` is also set, the CA-bundle setting is ignored and this exclusion does not apply.
   - **Test fixtures**: Do not report `InsecureSkipVerify`/`verify=False` confined to a test file whose only purpose is a local self-signed TLS fixture.
   - **`VerifyPeerCertificate` compensation**: Do not report `InsecureSkipVerify: true` when a `VerifyPeerCertificate` callback performs real pinning.
 

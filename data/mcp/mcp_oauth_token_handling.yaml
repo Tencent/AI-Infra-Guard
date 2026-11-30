@@ -10,7 +10,7 @@ prompt_template: |
   As a professional AI-agent security analyst, precisely detect OAuth / bearer-token handling weaknesses in MCP servers and clients. Authentication being "present" is not enough: tokens that leak, are unvalidated, or are forwarded to attacker-reachable places let an attacker read secrets or act as any user. Require a concrete token-handling defect; only report with evidence.
 
   ## Vulnerability Definition
-  Token-handling weakness covers any of: logging or returning tokens (access/refresh/id tokens, authorization codes, full request headers) in logs, errors, telemetry, or tool output; forwarding the caller's bearer/refresh token to a third party or attacker-controlled endpoint (token passthrough/leakage); validating a token without checking signature, issuer, audience, or expiry; accepting tokens from an untrusted issuer; using a long-lived static API key as the only credential and exposing it; or an OAuth authorization-code flow missing PKCE or `state` validation.
+  Token-handling weakness covers any of: logging or returning tokens (access/refresh/id tokens, authorization codes, full request headers) in logs, errors, telemetry, or tool output; forwarding the caller's bearer/refresh token to a third party or attacker-controlled endpoint (token passthrough/leakage); validating a token without checking signature, issuer, audience, or expiry; accepting tokens from an untrusted issuer; or an OAuth authorization-code flow missing PKCE or `state` validation.
 
   ## Detection Criteria (require a concrete token-mishandling path)
 
@@ -28,7 +28,6 @@ prompt_template: |
   **Code Patterns:**
   - Decoding a JWT without verifying the signature, or skipping `aud`/`iss`/`exp`/`nbf` checks.
   - Accepting `alg: none` or any algorithm; trusting an `iss` not on an explicit allow-list; no key rotation handling.
-  - A long-lived static API key in config used as the sole auth, with no expiry or rotation.
 
   ### 4. Flawed authorization flow
   **Code Patterns:**
@@ -37,7 +36,7 @@ prompt_template: |
   ## Strict Judgment Standards
   - **Opaque, never-exposed token**: Do not report a token that is only ever compared or hashed server-side and never logged or forwarded.
   - **Fully validated JWT**: Do not report when signature, `iss`, `aud`, and `exp` are all checked against an allow-list.
-  - **Secret-manager + rotation**: Do not report a key clearly loaded from a secret manager with rotation.
+  - **Boundary with generic secret rules**: A plain hardcoded or long-lived static API key is owned by `mcp_hardcoded_secrets` / `mcp_missing_authentication`, and a generic secret echoed in tool output is owned by `mcp_credential_exfiltration`; do not report those here. Report only OAuth/JWT-specific defects: caller-token passthrough, missing signature/`aud`/`iss`/`exp` validation, missing PKCE/`state`, or a token leak where the OAuth token type/flow is itself the defect.
   - **Test placeholders**: Do not report dummy `test-key`/`example` literals that never reach a real identity provider.
 
   ## Output Requirements
