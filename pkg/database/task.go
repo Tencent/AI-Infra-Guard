@@ -20,6 +20,7 @@ package database
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -108,32 +109,178 @@ func (s *TaskStore) GetReverifyChildren() ([]*Session, error) {
 	return sessions, nil
 }
 
-// GetSessionReverifyMeta returns the rescan kind, parent and params of a session.
-// Used to decide whether a terminal session is an internal re-verify task; the
-// decision must come from the DB, not from client-controlled in-memory params.
-func (s *TaskStore) GetSessionReverifyMeta(id string) (string, string, datatypes.JSON, error) {
+// GetSessionReverifyMeta returns the rescan kind and parent of a session.
+// Terminal-event handling uses it to decide whether a row is an internal
+// re-verify task before entering the claim transaction, so normal tasks never
+// depend on that transaction. Params are read by the claim itself.
+func (s *TaskStore) GetSessionReverifyMeta(id string) (kind, parent string, err error) {
 	var session Session
-	if err := s.db.Select("rescan_kind", "parent_session_id", "params").Where("id = ?", id).Take(&session).Error; err != nil {
-		return "", "", nil, err
+	if err := s.db.Select("rescan_kind", "parent_session_id").Where("id = ?", id).Take(&session).Error; err != nil {
+		return "", "", err
 	}
-	return session.RescanKind, session.ParentSessionID, session.Params, nil
+	return session.RescanKind, session.ParentSessionID, nil
 }
 
-// DeleteChildrenByParent removes derived sessions (and their messages) of a parent.
-func (s *TaskStore) DeleteChildrenByParent(parentID string) error {
-	if parentID == "" {
-		return nil
+// HasActiveChild reports whether a derived session created from parentID with
+// the given rescan kind is still pending or running. Rescan creation uses this
+// to reject duplicate concurrent requests instead of launching the same heavy
+// scan twice.
+func (s *TaskStore) HasActiveChild(parentID string, kind string) (bool, error) {
+	if parentID == "" || kind == "" {
+		return false, nil
+	}
+	var count int64
+	err := s.db.Model(&Session{}).
+		Where("parent_session_id = ? AND rescan_kind = ? AND status IN ?", parentID, kind, []string{"todo", "doing"}).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// HasActiveReverifyChild reports whether an active re-verify child for the same
+// (target, cve) already exists, so duplicate requests cannot launch the same
+// scan several times and write conflicting conclusions.
+func (s *TaskStore) HasActiveReverifyChild(parentID, target, cve string) (bool, error) {
+	if parentID == "" || target == "" || cve == "" {
+		return false, nil
 	}
 	var children []*Session
-	if err := s.db.Select("id").Where("parent_session_id = ?", parentID).Find(&children).Error; err != nil {
-		return err
+	err := s.db.Select("params").
+		Where("parent_session_id = ? AND rescan_kind = ? AND status IN ?", parentID, "reverify", []string{"todo", "doing"}).
+		Find(&children).Error
+	if err != nil {
+		return false, err
 	}
 	for _, c := range children {
-		if err := s.DeleteSessionWithMessages(c.ID); err != nil {
-			return err
+		var p struct {
+			Target string `json:"reverify_target"`
+			CVE    string `json:"reverify_cve"`
+		}
+		if len(c.Params) == 0 || json.Unmarshal(c.Params, &p) != nil {
+			continue
+		}
+		if p.Target == target && p.CVE == cve {
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// HasReverifyConclusion reports whether a conclusion for derivedID was already
+// written onto sourceID. Orphan cleanup uses it to avoid writing a second
+// conclusion for a leftover row.
+func (s *TaskStore) HasReverifyConclusion(sourceID, derivedID string) (bool, error) {
+	if sourceID == "" || derivedID == "" {
+		return false, nil
+	}
+	messages, err := s.GetSessionEventsByType(sourceID, "reverifyResult")
+	if err != nil {
+		return false, err
+	}
+	for _, m := range messages {
+		var event struct {
+			Result struct {
+				DerivedSessionID string `json:"derivedSessionId"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(m.EventData, &event); err != nil {
+			continue
+		}
+		if event.Result.DerivedSessionID == derivedID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ResetPendingChildren marks derived tasks left in todo by a crash as error, so
+// a half-created child cannot block future rescans of its source.
+func (s *TaskStore) ResetPendingChildren() error {
+	now := time.Now().UnixMilli()
+	return s.db.Model(&Session{}).
+		Where("parent_session_id IS NOT NULL AND parent_session_id <> '' AND status = ?", "todo").
+		Updates(map[string]interface{}{
+			"status":       "error",
+			"updated_at":   now,
+			"completed_at": &now,
+		}).Error
+}
+
+// ConcludeReverify atomically removes an internal re-verify derived session and
+// appends the conclusion built by build to its source session, in one
+// transaction. Deleting the derived row is the claim: when several terminal
+// paths race (result event, error event, terminate, agent disconnect, restart),
+// exactly one caller gets claimed=true and therefore exactly one conclusion is
+// written. Claiming and writing the conclusion share a transaction, so a crash
+// can never leave a source waiting without its conclusion. When the source
+// session no longer exists the derived task is still removed, but conclusion is
+// nil. The decision to conclude comes from the DB row, not from client-supplied
+// in-memory params. Transient SQLite busy/locked errors are retried.
+func (s *TaskStore) ConcludeReverify(id string, build func(sourceID string, params datatypes.JSON) *TaskMessage) (sourceID string, conclusion *TaskMessage, claimed bool, err error) {
+	if id == "" {
+		return "", nil, false, nil
+	}
+	const attempts = 3
+	for attempt := 0; attempt < attempts; attempt++ {
+		var txSource string
+		var txConclusion *TaskMessage
+		var txClaimed bool
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			var session Session
+			selectErr := tx.Select("rescan_kind", "parent_session_id", "params").Where("id = ?", id).Take(&session).Error
+			if errors.Is(selectErr, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if selectErr != nil {
+				return selectErr
+			}
+			if session.RescanKind != "reverify" || session.ParentSessionID == "" {
+				return nil
+			}
+
+			// Delete dependent messages first so the claim stays valid if
+			// foreign-key enforcement is ever enabled.
+			if err := tx.Where("session_id = ?", id).Delete(&TaskMessage{}).Error; err != nil {
+				return err
+			}
+			// The conditional delete is the claim; a concurrent terminal path
+			// sees zero affected rows and must not write a second conclusion.
+			res := tx.Where("id = ? AND rescan_kind = ?", id, "reverify").Delete(&Session{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			txSource, txClaimed = session.ParentSessionID, true
+
+			var source Session
+			if err := tx.Select("id").Where("id = ?", txSource).Take(&source).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if build == nil {
+				return nil
+			}
+			txConclusion = build(txSource, session.Params)
+			if txConclusion == nil {
+				return nil
+			}
+			txConclusion.CreatedAt = time.Now().UnixMilli()
+			if err := tx.Create(txConclusion).Error; err != nil {
+				return err
+			}
+			return nil
+		})
+		if err == nil {
+			return txSource, txConclusion, txClaimed, nil
+		}
+		if attempt < attempts-1 {
+			time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
+		}
+	}
+	return "", nil, false, err
 }
 
 // Init 自动迁移任务相关表结构

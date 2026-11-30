@@ -115,6 +115,11 @@ func RunWebServer(options *version.Options) {
 	if err != nil {
 		log.Fatalf("重置运行中的任务失败: %v", err)
 	}
+	// A crash between creating a derived task and dispatching it leaves a todo
+	// child that would otherwise block future rescans of its source forever.
+	if err := taskManager.taskStore.ResetPendingChildren(); err != nil {
+		log.Errorf("重置待执行派生任务失败: %v", err)
+	}
 	// Conclude any re-verify derived tasks a restart left unfinished.
 	taskManager.FailOrphanedReverifies()
 

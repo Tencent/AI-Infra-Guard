@@ -49,4 +49,10 @@ func TestVisibleSessionsExcludesReverify(t *testing.T) {
 	}
 	require.True(t, seen["n1"], "normal task should match search")
 	require.False(t, seen["r1"], "reverify derived task must not appear in search")
+
+	// The parentheses around the OR groups must hold: another user's search must
+	// not return alice's unshared tasks.
+	bobRes, _, err := ts.SearchUserSessionsSimple("bob", SimpleSearchParams{Query: "x", Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.Empty(t, bobRes, "bob must not see alice's tasks")
 }
