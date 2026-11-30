@@ -25,6 +25,21 @@ def test_all_filtered_exit3(tmp_path):
     assert run(["--path", str(tmp_path)]) == 3
 
 
+def test_single_filtered_file_exit3(tmp_path):
+    path = tmp_path / "x.bin"
+    path.write_bytes(b"\x00\x01\x02\x00")
+    assert run(["--path", str(path)]) == 3
+
+
+def test_empty_path_is_usage_error():
+    assert run(["--path", ""]) == 2
+
+
+def test_unwritable_output_exit2(tmp_path):
+    # -o points at a directory, so opening it for write fails.
+    assert run(["--text", "phone 13800138000", "-o", str(tmp_path)]) == 2
+
+
 def test_file_finding_exit1(tmp_path, capsys):
     (tmp_path / "a.txt").write_text("phone 13800138000", encoding="utf-8")
     code = run(["--path", str(tmp_path / "a.txt")])

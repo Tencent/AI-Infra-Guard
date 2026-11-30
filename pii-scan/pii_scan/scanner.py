@@ -1,3 +1,21 @@
+# Copyright (c) 2024-2026 Tencent Zhuque Lab. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Requirement: Any integration or derivative work must explicitly attribute
+# Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
+# documentation or user interface, as detailed in the NOTICE file.
+
 """Orchestration: collect recognizer hits, resolve overlaps, build findings."""
 import bisect
 import os
@@ -67,7 +85,8 @@ def scan_text(text, source="<text>", min_confidence="medium", enabled=None, mask
     findings = []
     for h in _resolve(raw_hits):
         line, column = _line_col(line_starts, h.start)
-        masked = _mask(h.value, h.type) if mask else h.value
+        # masked_sample is always masked. --no-mask only adds raw_sample, so a
+        # consumer that reads masked_sample can never be surprised by raw data.
         findings.append(
             Finding(
                 type=h.type,
@@ -76,7 +95,7 @@ def scan_text(text, source="<text>", min_confidence="medium", enabled=None, mask
                 line=line,
                 column=column,
                 confidence=h.confidence,
-                masked_sample=masked,
+                masked_sample=_mask(h.value, h.type),
                 source=source,
                 raw=None if mask else h.value,
             )
@@ -99,11 +118,11 @@ def scan_path(path, min_confidence="medium", enabled=None, mask=True, exclude=No
     else:
         raise FileNotFoundError(path)
 
-    exclude_abs = os.path.abspath(exclude) if exclude else None
+    exclude_abs = os.path.normcase(os.path.abspath(exclude)) if exclude else None
     summary = {"files_total": 0, "scanned_ok": 0, "filtered": 0, "failed": 0}
     findings = []
     for fp in files:
-        if exclude_abs is not None and os.path.abspath(fp) == exclude_abs:
+        if exclude_abs is not None and os.path.normcase(os.path.abspath(fp)) == exclude_abs:
             continue  # don't scan our own output file (keeps runs deterministic)
         summary["files_total"] += 1
         text, status = read_text_file(fp)

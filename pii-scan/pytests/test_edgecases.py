@@ -53,8 +53,13 @@ def test_phone_segment_confidence():
         return [h.confidence for h in phone_rec.recognize(num)]
 
     assert conf("13800138000") == ["high"]
-    assert conf("14012345678") == ["low"]   # reserved 140 segment
-    assert conf("15412345678") == ["low"]   # IoT 154 segment
+    assert conf("14512345678") == ["high"]  # allocated 11-digit data-card segment
+    assert conf("16212345678") == ["high"]  # reseller (MVNO)
+    assert conf("16101234567") == ["high"]  # China Broadnet 1610 (2026)
+    assert conf("16191234567") == ["high"]  # China SatNet 1619 (satellite)
+    assert conf("14012345678") == ["low"]   # unallocated 140 segment
+    assert conf("15412345678") == ["low"]   # unallocated 154 segment
+    assert conf("16112345678") == ["low"]   # 161 without the trailing 0
 
 
 def test_astral_emoji_column_is_code_points():
@@ -70,8 +75,30 @@ def test_short_value_masked_fully():
 def test_no_mask_emits_raw(capsys):
     run(["--text", "phone 13800138000", "--no-mask"])
     out = capsys.readouterr().out
-    assert "13800138000" in out
-    assert json.loads(out)["findings"][0]["raw_sample"] == "13800138000"
+    finding = json.loads(out)["findings"][0]
+    assert finding["raw_sample"] == "13800138000"
+    # masked_sample stays masked even when raw output is requested.
+    assert finding["masked_sample"] == "138*****000"
+
+
+def test_no_mask_sarif_message_is_raw(capsys):
+    run(["--text", "phone 13800138000", "--no-mask", "--format", "sarif"])
+    doc = json.loads(capsys.readouterr().out)
+    message = doc["runs"][0]["results"][0]["message"]["text"]
+    assert message == "13800138000"
+
+
+def test_default_sarif_message_is_masked(capsys):
+    run(["--text", "phone 13800138000", "--format", "sarif"])
+    doc = json.loads(capsys.readouterr().out)
+    message = doc["runs"][0]["results"][0]["message"]["text"]
+    assert message == "138*****000"
+
+
+def test_identifier_local_part_suppresses_email():
+    # Documented trade-off: the identifier outranks the email on the same span.
+    types = [f.type for f in scan_text("11010519491231002X@x.com")]
+    assert types == ["cn_id"], types
 
 
 def test_min_confidence_gate(capsys):
