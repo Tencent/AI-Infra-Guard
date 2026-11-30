@@ -60,3 +60,47 @@ func TestDeleteSessionAttachmentsRemovesStoredFile(t *testing.T) {
 		t.Fatal("attachment deletion escaped the upload directory")
 	}
 }
+
+// TestDeleteSessionAttachmentsMissingStoredFileIsNotFatal: a missing file or a
+// malformed entry must not fail cleanup, and separators-only names must not
+// collapse onto UploadDir and delete the directory itself.
+func TestDeleteSessionAttachmentsMissingStoredFileIsNotFatal(t *testing.T) {
+	tm, cleanupTM := newTestTaskManager(t)
+	defer cleanupTM()
+
+	uploadDir := t.TempDir()
+	tm.fileConfig = &FileUploadConfig{UploadDir: uploadDir}
+
+	attachments := `["missing.pdf", "..", ".", "", "/", "\\", "../../outside.txt"]`
+	session := &database.Session{ID: "sess-830", Attachments: datatypes.JSON([]byte(attachments))}
+
+	require.NoError(t, tm.deleteSessionAttachments(session))
+
+	if _, err := os.Stat(uploadDir); err != nil {
+		t.Fatalf("upload directory must survive cleanup: %v", err)
+	}
+}
+
+// TestDeleteSessionAttachmentsNilAndInvalid: no attachments is a no-op, while
+// malformed JSON is still reported.
+func TestDeleteSessionAttachmentsNilAndInvalid(t *testing.T) {
+	tm, cleanupTM := newTestTaskManager(t)
+	defer cleanupTM()
+	tm.fileConfig = &FileUploadConfig{UploadDir: t.TempDir()}
+
+	require.NoError(t, tm.deleteSessionAttachments(&database.Session{}))
+
+	session := &database.Session{Attachments: datatypes.JSON([]byte(`not-json`))}
+	require.Error(t, tm.deleteSessionAttachments(session))
+}
+
+// TestDeleteSessionAttachmentsEmptyUploadDirIsSkipped: an unconfigured upload
+// dir must not turn attachment names into relative paths under the process CWD.
+func TestDeleteSessionAttachmentsEmptyUploadDirIsSkipped(t *testing.T) {
+	tm, cleanupTM := newTestTaskManager(t)
+	defer cleanupTM()
+	tm.fileConfig = &FileUploadConfig{UploadDir: ""}
+
+	session := &database.Session{ID: "sess-830", Attachments: datatypes.JSON([]byte(`["missing.pdf"]`))}
+	require.NoError(t, tm.deleteSessionAttachments(session))
+}
