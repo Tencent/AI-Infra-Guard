@@ -96,25 +96,39 @@ func (m *ModelRedteamReport) Execute(ctx context.Context, request TaskRequest, c
 	argv = append(argv, "run", "--no-project", "cli_run.py")
 	argv = append(argv, "--async_mode")
 
+	// Model keys travel in the environment, not in argv: argv is visible through
+	// ps / /proc/<pid>/cmdline and is the kind of thing that ends up in logs.
+	// cli_run.py falls back to AIG_MODEL_API_KEYS / AIG_EVAL_API_KEY when the
+	// corresponding CLI flags are absent. Order must match the --model list.
+	modelKeys := make([]string, 0, len(param.Model))
 	for _, model := range param.Model {
 		if model.Limit == 0 {
 			model.Limit = 1000
 		}
 		argv = append(argv, "--model", model.Model)
 		argv = append(argv, "--base_url", model.BaseUrl)
-		argv = append(argv, "--api_key", model.Token)
+		modelKeys = append(modelKeys, model.Token)
 		argv = append(argv, "--max_concurrent", fmt.Sprintf("%d", model.Limit))
 	}
 
+	var evalKey string
 	evalParams, err := getDefaultEvalModel()
 	if err == nil {
 		argv = append(argv, "--evaluate_model", evalParams.Model)
 		argv = append(argv, "--eval_base_url", evalParams.BaseUrl)
-		argv = append(argv, "--eval_api_key", evalParams.Token)
+		evalKey = evalParams.Token
 	} else {
 		argv = append(argv, "--evaluate_model", param.EvalModel.Model)
 		argv = append(argv, "--eval_base_url", param.EvalModel.BaseUrl)
-		argv = append(argv, "--eval_api_key", param.EvalModel.Token)
+		evalKey = param.EvalModel.Token
+	}
+	modelKeysJSON, err := json.Marshal(modelKeys)
+	if err != nil {
+		return fmt.Errorf("encode model keys: %v", err)
+	}
+	credentialEnv := []string{
+		"AIG_MODEL_API_KEYS=" + string(modelKeysJSON),
+		"AIG_EVAL_API_KEY=" + evalKey,
 	}
 
 	argv = append(argv, "--techniques", "Raw")
@@ -222,6 +236,6 @@ func (m *ModelRedteamReport) Execute(ctx context.Context, request TaskRequest, c
 	}
 	err = utils.RunCmdWithContext(ctx, promptSecurityDir, uvBin, argv, func(line string) {
 		ParseStdoutLine(m.Server, promptSecurityDir, tasks, line, callbacks, &config, true)
-	})
+	}, credentialEnv...)
 	return err
 }

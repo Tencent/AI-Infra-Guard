@@ -26,8 +26,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -504,7 +504,73 @@ func RunCmd(dir, name string, arg []string, callback func(line string)) error {
 	return RunCmdWithContext(context.Background(), dir, name, arg, callback)
 }
 
-func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, callback func(line string)) error {
+// maskedSecret is written in place of a credential value in logs. It matches
+// the placeholder the rest of the codebase already uses for masked tokens.
+const maskedSecret = "********"
+
+// secretArgFlags lists command-line flags whose value is a credential and must
+// never be written to logs. Keys are lower-cased so matching is case-insensitive.
+var secretArgFlags = map[string]struct{}{
+	"--api_key":       {},
+	"--api-key":       {},
+	"--eval_api_key":  {},
+	"--eval-api-key":  {},
+	"--token":         {},
+	"--access_token":  {},
+	"--access-token":  {},
+	"--password":      {},
+	"--passwd":        {},
+	"--secret":        {},
+	"--api_secret":    {},
+	"--api-secret":    {},
+	"--access_key":    {},
+	"--access-key":    {},
+	"--authorization": {},
+	"--client_secret": {},
+	"--client-secret": {},
+	// Header values often carry bearer tokens / API keys.
+	"--header": {},
+}
+
+// redactCommandForLog renders name and args for logging with credential values
+// replaced by maskedSecret. It understands both "--flag value" and
+// "--flag=value" forms. Scanner subprocesses receive model API keys as
+// --api_key / --eval_api_key arguments, so logging the raw command would copy
+// those keys into the server log on every scan.
+func redactCommandForLog(name string, arg []string) string {
+	safe := make([]string, 0, len(arg))
+	redactNext := false
+	for _, a := range arg {
+		if redactNext {
+			safe = append(safe, maskedSecret)
+			redactNext = false
+			continue
+		}
+		if _, ok := secretArgFlags[strings.ToLower(a)]; ok {
+			safe = append(safe, a)
+			redactNext = true
+			continue
+		}
+		if i := strings.IndexByte(a, '='); i > 0 {
+			if _, ok := secretArgFlags[strings.ToLower(a[:i])]; ok {
+				safe = append(safe, a[:i]+"="+maskedSecret)
+				continue
+			}
+		}
+		safe = append(safe, a)
+	}
+	if len(safe) == 0 {
+		return name
+	}
+	return name + " " + strings.Join(safe, " ")
+}
+
+// RunCmdWithContext runs name with arg, streaming stdout line by line.
+//
+// extraEnv entries ("KEY=VALUE") are appended to the child's environment. Use
+// them to pass credentials: values on the command line are visible through
+// ps / /proc/<pid>/cmdline and tend to end up in logs.
+func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, callback func(line string), extraEnv ...string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -515,6 +581,9 @@ func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, call
 	cmd := exec.CommandContext(ctx, name, arg...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
+	if len(extraEnv) > 0 {
+		cmd.Env = append(cmd.Env, extraEnv...)
+	}
 	setProcessGroup(cmd)
 	// ctx 取消时向整个进程组发送 SIGKILL（覆盖 uv 与其派生的 Python 进程）
 	cmd.Cancel = func() error {
@@ -523,9 +592,9 @@ func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, call
 	}
 	// 若进程组终止后仍残留（如管道占用），强制结束等待
 	cmd.WaitDelay = 5 * time.Second
-	// 获取命令行
-	cmdStr := name + " " + strings.Join(arg, " ")
-	gologger.Infof("开始执行命令: %s", cmdStr)
+	// 获取命令行。子进程参数里带 --api_key / --eval_api_key，日志必须脱敏，
+	// 否则每次扫描都会把模型密钥明文写入服务端日志。
+	gologger.Infof("开始执行命令: %s", redactCommandForLog(name, arg))
 	// 使用管道获取标准输出
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
