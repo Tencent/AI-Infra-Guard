@@ -26,8 +26,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -541,7 +541,9 @@ func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, call
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, maxCapacity)
 
-	done := make(chan error) // 改为传递错误信息
+	// done is buffered so the reader goroutine can always report its result and
+	// exit even if the caller has already returned (for example when Start fails).
+	done := make(chan error, 1) // 改为传递错误信息
 	go func() {
 		defer close(done)
 		for scanner.Scan() {
@@ -564,14 +566,20 @@ func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, call
 
 	// 启动命令
 	if err = cmd.Start(); err != nil {
+		// Unblock the reader goroutine; there is no child, so nothing will ever
+		// close the pipe for it.
+		_ = stdout.Close()
 		return err
 	}
 
-	// 等待命令执行完成
-	cmdErr := cmd.Wait()
-
-	// 等待读取完成并检查读取错误
+	// 必须先读完 stdout 再调用 Wait：Wait 会在子进程退出后关闭 StdoutPipe 的读端，
+	// 若此时管道里还有未读数据就会被丢弃（os/exec 文档明确要求“读完再 Wait”）。
+	// 丢失的往往是最后一行，而最后一行通常正是最终的 resultUpdate，
+	// 表现为任务跑完却没有把结果回传给服务端。
 	readErr := <-done
+
+	// 读取结束（子进程已关闭 stdout）后再回收进程
+	cmdErr := cmd.Wait()
 
 	// 优先返回读取错误，其次返回命令执行错误
 	if errors.Is(ctx.Err(), context.Canceled) {
