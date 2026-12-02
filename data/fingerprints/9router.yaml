@@ -17,3 +17,10 @@ http:
     path: '/dashboard'
     matchers:
       - body="<title>9Router"
+version:
+  - method: GET
+    path: '/api/version'
+    extractor:
+      part: body
+      group: 1
+      regex: '"currentVersion":\s?"(\d+\.\d+\.\d+)"'
