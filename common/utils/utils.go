@@ -528,6 +528,8 @@ var secretArgFlags = map[string]struct{}{
 	"--authorization": {},
 	"--client_secret": {},
 	"--client-secret": {},
+	// Header values often carry bearer tokens / API keys.
+	"--header": {},
 }
 
 // redactCommandForLog renders name and args for logging with credential values
@@ -563,7 +565,12 @@ func redactCommandForLog(name string, arg []string) string {
 	return name + " " + strings.Join(safe, " ")
 }
 
-func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, callback func(line string)) error {
+// RunCmdWithContext runs name with arg, streaming stdout line by line.
+//
+// extraEnv entries ("KEY=VALUE") are appended to the child's environment. Use
+// them to pass credentials: values on the command line are visible through
+// ps / /proc/<pid>/cmdline and tend to end up in logs.
+func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, callback func(line string), extraEnv ...string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -574,6 +581,9 @@ func RunCmdWithContext(ctx context.Context, dir, name string, arg []string, call
 	cmd := exec.CommandContext(ctx, name, arg...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
+	if len(extraEnv) > 0 {
+		cmd.Env = append(cmd.Env, extraEnv...)
+	}
 	setProcessGroup(cmd)
 	// ctx 取消时向整个进程组发送 SIGKILL（覆盖 uv 与其派生的 Python 进程）
 	cmd.Cancel = func() error {

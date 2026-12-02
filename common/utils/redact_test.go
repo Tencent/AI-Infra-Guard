@@ -73,6 +73,12 @@ func TestRedactCommandForLogOtherSecretFlags(t *testing.T) {
 	assert.NotContains(t, got, "z-SECRET-4")
 }
 
+func TestRedactCommandForLogHeaderValue(t *testing.T) {
+	got := redactCommandForLog("tool", []string{"--header", "Authorization: Bearer SECRET-HEADER"})
+	assert.NotContains(t, got, "SECRET-HEADER")
+	assert.Contains(t, got, "--header "+maskedSecret)
+}
+
 func TestRedactCommandForLogTrailingFlagWithoutValue(t *testing.T) {
 	// A secret flag at the end with no value must not panic or invent a value.
 	got := redactCommandForLog("tool", []string{"--api_key"})
