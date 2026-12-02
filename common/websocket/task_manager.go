@@ -384,19 +384,23 @@ func (tm *TaskManager) dispatchTask(sessionId string, traceID string) error {
 	}
 
 	// 6. 构造任务分配消息
-	taskMsg := WSMessage{
-		Type: WSMsgTypeTaskAssign,
-		Content: TaskContent{
-			SessionID:      task.SessionID,
-			TaskType:       task.Task,
-			Content:        task.Content,
-			Params:         enhancedParams,
-			Attachments:    task.Attachments,
-			Timeout:        3600,
-			CountryIsoCode: task.CountryIsoCode,
-		},
+	taskContent := TaskContent{
+		SessionID:      task.SessionID,
+		TaskType:       task.Task,
+		Content:        task.Content,
+		Params:         enhancedParams,
+		Attachments:    task.Attachments,
+		Timeout:        3600,
+		CountryIsoCode: task.CountryIsoCode,
 	}
-	log.Infof("任务分配消息: trace_id=%s, sessionId=%s, taskMsg=%+v", traceID, sessionId, taskMsg)
+	taskMsg := WSMessage{
+		Type:    WSMsgTypeTaskAssign,
+		Content: taskContent,
+	}
+	// 不要打印整条 taskMsg：Params 里包含 injected 的 agent_data（YAML，可能含
+	// provider api_key）以及 eval_model 等凭据，%+v 会把它们明文写进日志。
+	log.Infof("任务分配消息: trace_id=%s, sessionId=%s, taskType=%s, paramKeys=%d, attachments=%d",
+		traceID, sessionId, taskContent.TaskType, len(taskContent.Params), len(taskContent.Attachments))
 
 	// 7. 直接发送给 Agent（简化：无重试，无额外健康检查）
 	selectedAgent.stateMu.RLock()
