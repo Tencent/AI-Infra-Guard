@@ -817,24 +817,37 @@ func (tm *TaskManager) deleteSessionAttachments(session *database.Session) error
 		return fmt.Errorf("解析附件URL失败: %v", err)
 	}
 
-	for _, url := range attachmentURLs {
-		// 从URL中提取文件名
-		fileName := tm.extractFileNameFromURL(url)
-		if fileName == url {
-			// 如果无法提取文件名，跳过
+	// 没有可用的上传目录时直接跳过，避免相对路径落到进程工作目录。
+	if tm.fileConfig == nil || tm.fileConfig.UploadDir == "" {
+		log.Warnf("跳过附件清理：上传目录未配置, sessionId=%s", session.ID)
+		return nil
+	}
+	uploadDir := filepath.Clean(tm.fileConfig.UploadDir)
+
+	for _, attachment := range attachmentURLs {
+		// 附件“URL”就是磁盘上的安全文件名（GetFileURL 原样返回文件名）。
+		// 直接用它的 base name 删除；之前先重建原始文件名，一旦重建结果与
+		// 原文相同就跳过删除，导致上传的文件永远不会被清理。
+		fileName := filepath.Base(attachment)
+		filePath := filepath.Join(uploadDir, fileName)
+		// Base("/") 会返回 "/"（Windows 为 "\"），Join 会把它折叠成 UploadDir
+		// 本身，从而误删整个目录；"." / ".." / 空串同样必须拦住。
+		if fileName == "." || fileName == ".." || filePath == uploadDir {
+			// 非法条目不应该静默丢弃，留痕便于排查异常附件数据。
+			log.Warnf("跳过无效附件文件名: sessionId=%s, attachment=%q", session.ID, attachment)
 			continue
 		}
 
-		// 构建完整的文件路径
-		filePath := filepath.Join(tm.fileConfig.UploadDir, fileName)
-
 		// 删除文件
 		if err := os.Remove(filePath); err != nil {
-			if !os.IsNotExist(err) {
-				log.Errorf("删除附件文件失败: %s, error: %v", filePath, err)
+			if os.IsNotExist(err) {
+				// 文件已不存在：可能是重复清理或人工删除，保留日志便于审计。
+				log.Debugf("附件文件不存在，跳过删除: sessionId=%s, path=%s", session.ID, filePath)
+			} else {
+				log.Errorf("删除附件文件失败: sessionId=%s, path=%s, error=%v", session.ID, filePath, err)
 			}
 		} else {
-			log.Debugf("删除附件文件成功: %s", filePath)
+			log.Debugf("删除附件文件成功: sessionId=%s, path=%s", session.ID, filePath)
 		}
 	}
 
