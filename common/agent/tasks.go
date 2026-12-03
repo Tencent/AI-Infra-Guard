@@ -278,10 +278,32 @@ func (t *AIInfraScanAgent) prepareTargets(request TaskRequest, reqScan ScanReque
 		return nil, err
 	}
 
+	// 下载的附件只用于读取目标内容；本函数返回后立即删除，避免反复扫描把
+	// 目标清单/源码堆在 temp_uploads 里久留。共享的 temp_uploads 目录本身保留。
+	cleanup := utils.NewTempCleanup()
+	defer cleanup.Close()
+
 	for _, file := range request.Attachments {
 		gologger.Infof(texts.downloadFileLog, file)
-		fileName := filepath.Join(tempDir, fmt.Sprintf("tmp-%d%s", time.Now().UnixMicro(), filepath.Ext(file)))
-		// Verify the path is within tempDir to prevent path traversal
+		// 并发扫描共享 temp_uploads 目录：用 CreateTemp 生成进程内/跨进程
+		// 唯一的文件名，避免两次扫描在同一微秒撞名，导致先结束的那次把
+		// 另一次仍在读取的文件删掉。pattern 不带扩展名：附件名由客户端
+		// 提供，其中的 *、: 等在 Windows 上是非法文件名字符，会令 CreateTemp
+		// 失败；这些临时文件下载后立即按文本读取并删除，不需要后缀。
+		tmpFile, err := os.CreateTemp(tempDir, "tmp-*")
+		if err != nil {
+			gologger.WithError(err).Errorln(texts.downloadFile)
+			return nil, err
+		}
+		fileName := tmpFile.Name()
+		// 先登记清理，再关闭；Close 失败也不会把已创建的空文件留在磁盘上。
+		cleanup.Add(fileName)
+		if err := tmpFile.Close(); err != nil {
+			gologger.WithError(err).Errorln(texts.downloadFile)
+			return nil, err
+		}
+		// CreateTemp 已保证文件位于 tempDir 内；这里保留前缀校验作为兜底，
+		// 防止后续改动引入越界路径。
 		absTempDir, _ := filepath.Abs(tempDir)
 		absFileName, _ := filepath.Abs(fileName)
 		if !strings.HasPrefix(absFileName, absTempDir+string(os.PathSeparator)) {
