@@ -24,7 +24,7 @@ import (
 	"fmt"
 )
 
-const version = "v4.6.12"
+const version = "v4.6.13"
 
 func GetVersion() string {
 	return version

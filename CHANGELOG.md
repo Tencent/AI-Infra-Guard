@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.6.13] - 2026-12-03
+
+### Added
+- **Skill-Scan**: Add per-scan token and prefix-cache accounting (PR #823, cae129bc)
+
+### Fixed
+- **Fingerprint**: Read the 9router version from /api/version (PR #847, 5530f231)
+- **API-Checker**: Read message.content when a chat/completions reply gives it as a list of chunks (PR #843, 9196d053)
+- **Prompt-Security**: Preserve assessment when progress pipe breaks (PR #816, bbebe036)
+- **Skill-Scan**: Recognise the .pyc magic header of Python 3.14 (PR #819, 7ee5c4bb)
+- **Fingerprints**: Bind "&&" tighter than "||" in rule expressions (PR #820, c9799b62)
+- **Docs**: Fix broken links/typos in README.md (PR #825, f2fc6a15)
+
+### Contributors
+Goran, jcj1996, Kent Zhang, lhy-dcf, O Polar, Simon Mayer
+
 ## [v4.6.12] - 2026-11-26
 
 ### Added
