@@ -101,6 +101,19 @@ Assuming the target interface is `POST https://api.example.com/simple`, the requ
 - **Request Body**: `{{prompt}}`
 - **Response Parser**: Leave blank or fill in `response`
 
+## WebSocket Endpoint
+
+If the Agent is reached over WebSocket, select `WebSocket Endpoint` instead of `HTTP Endpoint`. The fields are the same as above, without the HTTP method:
+
+- **URL**: Starts with `ws://` or `wss://`, e.g., `wss://api.example.com/chat`.
+- **Headers**: Sent with the WebSocket handshake, e.g., `{"Authorization": "Bearer your-token"}`.
+- **Message Body**: The message sent after the connection opens, with `{{prompt}}` as the placeholder. Default: `{"message": "{{prompt}}"}`.
+- **Response Parser**: Applied to each JSON message the Agent sends back. The extracted parts are joined into one reply. Text messages are used as they are.
+- **Max Messages**: The most messages read for one reply. Default `20`, up to `100`. Raise it if the Agent streams its reply in many small messages.
+- **Timeout (ms)**: How long to wait for the connection and for each message.
+
+A new connection is opened for each prompt. Reading stops at a completion message (for example `[DONE]`, `{"type": "done"}` or `{"event": "message_end"}`), after Max Messages, or when no message arrives within the timeout. If the Agent does not send a completion message, each reply waits for the full timeout, so lower the timeout accordingly.
+
 ## Connection Verification
 
 After configuration, it is recommended to use the "Agent Connection Verification" feature for a quick test. For details, please refer to the [Agent Configuration - Connection Verification](?menu=agent-scan#agent-connection-verification) section.
