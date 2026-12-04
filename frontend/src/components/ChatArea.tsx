@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext';
 import { Message, MCPService, ExecutionStep, useTaskServiceInfo, MCPScanResult, InfraScanResult, RedteamReportResult, JailbreakResult, AgentScanResult, TaskType, EvaluationItem } from '../types';
@@ -52,14 +52,6 @@ const mapStatusToStepStatus = (status: string): 'todo' | 'doing' | 'done' => {
   if (status === 'done' || status === 'completed' || status === 'failed') return 'done';
   return 'todo';
 };
-
-// Message queue type definitions
-interface QueueItem {
-  id: string;
-  type: string;
-  data: any;
-  timestamp: number;
-}
 
 const getPartnerPlaceholderText = (name: string) => {
   const latin = name.match(/[A-Za-z]+/g);
@@ -129,12 +121,8 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
   const [selectedAttackMethods, setSelectedAttackMethods] = useState<string[]>([]);
   const [maxEvaluationCount, setMaxEvaluationCount] = useState<number>(-1);
 
-  // Message queue related state
-  const [messageQueue, setMessageQueue] = useState<QueueItem[]>([]);
-  
   // Auto-scroll related state
   const [shouldAutoScroll, setShouldAutoScroll] = useState(true);
-  const [isProcessingQueue, setIsProcessingQueue] = useState(false);
   
   // SSE connection management
   const [activeSSEConnections, setActiveSSEConnections] = useState<Set<string>>(new Set());
@@ -151,15 +139,13 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
   // Use useRef to obtain the latest state
   const stateRef = useRef(state);
   
-  // Update stateRef inside useEffect to avoid mutation during render
-  useEffect(() => {
+  useLayoutEffect(() => {
     stateRef.current = state;
   }, [state]);
 
-  // Handle a single queued item
-  const processQueueItem = useCallback(async (item: QueueItem) => {
-    const { type, data, timestamp } = item;
-    
+  // Consecutive SSE events can depend on the plan or sub-step committed by the
+  // preceding event. Commit each one in delivery order, even in background tabs.
+  const handleTaskEvent = useCallback((type: string, data: any) => ReactDOM.flushSync(() => {
     switch (type) {
       case 'connected':
         // Check whether the task already exists to avoid duplicate creation
@@ -167,8 +153,6 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
         
         if (!existingTask) {
           actions.createTask('', data.taskType, data.sessionId);
-          // Wait briefly to ensure the state has been updated
-          await new Promise(resolve => setTimeout(resolve, 10));
           actions.sendMessage(data.sessionId, data.content, data.attachmentsWithNames);
         } else {
           // Even if the task already exists, send the message (when there is not one yet)
@@ -348,99 +332,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
         
       default:
     }
-  }, [actions, dispatch, stateRef]);
-
-  // Message queue handler
-  const processMessageQueue = useCallback(async () => {
-    if (isProcessingQueue) return;
-    
-    setIsProcessingQueue(true);
-    
-    // Get a snapshot of the current queue
-    const currentQueue = [...messageQueue];
-    
-    if (currentQueue.length === 0) {
-      setIsProcessingQueue(false);
-      return;
-    }
-    
-    // Clear the queue immediately to avoid duplicate handling
-    setMessageQueue([]);
-    
-    // Handle messages in the queue
-    for (const item of currentQueue) {
-      try {
-        await processQueueItem(item);
-        // Add a small delay to ensure the state update completes
-        await new Promise(resolve => setTimeout(resolve, 50));
-      } catch (error) {
-      }
-    }
-    
-    setIsProcessingQueue(false);
-  }, [isProcessingQueue, messageQueue, processQueueItem]);
-
-  // Add a message to the queue
-  const addToMessageQueue = (type: string, data: any) => {
-    
-    // Check whether a message of the same type already exists to avoid duplicate handling
-    const existingItem = messageQueue.find(item => {
-      if (item.type !== type || item.data.sessionId !== data.sessionId) {
-        return false;
-      }
-      
-      // Deduplicate 'connected' events to avoid creating duplicate tasks
-      if (type === 'connected') {
-        return true; // Skip adding when a connected message with the same sessionId already exists
-      }
-      
-      // Deduplicate 'error' events to avoid showing the same error twice
-      if (type === 'error') {
-        // Check whether the same error content exists
-        return item.data.event?.message === data.event?.message && 
-               item.data.event?.error === data.event?.error;
-      }
-      
-      // Do not deduplicate 'statusUpdate' events; allow multiple status updates to be shown
-      if (type === 'statusUpdate') {
-        return false;
-      }
-      
-      // Deduplicate 'resultUpdate' events to avoid duplicate result messages
-      if (type === 'resultUpdate') {
-        return true;
-      }
-      
-      // For other types, check for the same planStepId (if present)
-      /*if (data.event?.planStepId && item.data.event?.planStepId) {
-        return item.data.event.planStepId === data.event.planStepId;
-      }*/
-      
-      // If no planStepId is present, allow adding (to avoid over-deduplication)
-      return false;
-    });
-    
-    if (existingItem) {
-      return;
-    }
-    
-    
-    const queueItem: QueueItem = {
-      id: uuidv4(),
-      type,
-      data,
-      timestamp: Date.now(),
-    };
-    
-    setMessageQueue(prev => [...prev, queueItem]);
-  };
-
-  // Watch queue changes and handle them automatically
-  useEffect(() => {
-    if (messageQueue.length > 0 && !isProcessingQueue) {
-      processMessageQueue();
-    }
-  }, [messageQueue.length, isProcessingQueue, processMessageQueue]);
+  }), [actions, dispatch, t]);
 
   useEffect(() => {
     const handleTaskStatusUpdate = (event: Event) => {
@@ -451,7 +343,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
       }
 
       if (payload.event.planStepId) {
-        addToMessageQueue('statusUpdate', {
+        handleTaskEvent('statusUpdate', {
           sessionId: payload.sessionId,
           event: payload.event,
         });
@@ -492,7 +384,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     return () => {
       window.removeEventListener('taskStatusUpdate', handleTaskStatusUpdate as EventListener);
     };
-  }, [addToMessageQueue, dispatch]);
+  }, [handleTaskEvent, dispatch]);
 
   // Clean up the SSE connection when the component unmounts
   useEffect(() => {
@@ -943,8 +835,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     };
 
     eventSource.addEventListener('connected', (event) => {
-      // Handle connected events via the message queue
-      addToMessageQueue('connected', {
+      handleTaskEvent('connected', {
         taskType,
         sessionId,
         content,
@@ -955,8 +846,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('planUpdate', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'planUpdate' && data.event?.tasks) {
-        // Handle planUpdate events via the message queue
-        addToMessageQueue('planUpdate', {
+        handleTaskEvent('planUpdate', {
           sessionId,
           event: data.event,
         });
@@ -966,8 +856,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('newPlanStep', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'newPlanStep' && data.event) {
-        // Handle newPlanStep events via the message queue
-        addToMessageQueue('newPlanStep', {
+        handleTaskEvent('newPlanStep', {
           sessionId,
           event: data.event,
         });
@@ -977,8 +866,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('statusUpdate', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'statusUpdate' && data.event) {
-        // Handle statusUpdate events via the message queue
-        addToMessageQueue('statusUpdate', {
+        handleTaskEvent('statusUpdate', {
           sessionId,
           event: data.event,
         });
@@ -988,8 +876,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('toolUsed', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'toolUsed' && data.event?.planStepId && Array.isArray(data.event.tools)) {
-        // Handle toolUsed events via the message queue
-        addToMessageQueue('toolUsed', {
+        handleTaskEvent('toolUsed', {
           sessionId,
           event: data.event,
         });
@@ -999,8 +886,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('resultUpdate', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'resultUpdate' && data.event?.result) {
-        // Handle resultUpdate events via the message queue
-        addToMessageQueue('resultUpdate', {
+        handleTaskEvent('resultUpdate', {
           sessionId,
           event: data.event,
         });
@@ -1017,8 +903,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
     eventSource.addEventListener('actionLog', (event) => {
       const data = JSON.parse(event.data);
       if (data.type === 'actionLog' && data.event?.planStepId) {
-        // Handle actionLog events via the message queue
-        addToMessageQueue('actionLog', {
+        handleTaskEvent('actionLog', {
           sessionId,
           event: data.event,
         });
@@ -1029,8 +914,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
       try {
         const data = JSON.parse((event as any).data);
         if (data.type === 'error' && data.event) {
-          // Handle error events via the message queue
-          addToMessageQueue('error', {
+          handleTaskEvent('error', {
             sessionId,
             event: data.event,
           });
@@ -1045,8 +929,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
         // Handle different types of SSE messages
         if (data.type === 'connected') {
         } else if (data.type === 'task_progress') {
-          // Handle task_progress events via the message queue
-          addToMessageQueue('task_progress', {
+          handleTaskEvent('task_progress', {
             sessionId,
             event: data.event,
           });
