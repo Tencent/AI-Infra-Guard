@@ -143,6 +143,10 @@ func (r *Runner) RunFpReqs(uri string, concurrent int, faviconHash int32) []FpRe
 						Type:    type_,
 					})
 					mux.Unlock()
+					// One match identifies the component. Probing the remaining
+					// paths would only append duplicates that Deduplication
+					// drops, and rerun every version request each time.
+					break
 				}
 			}
 		}(fp)
