@@ -46,6 +46,10 @@ def test_chinese_prompt_is_not_emptied(attack_cls):
         (CamelCase, "你好 world, café", "你好WorldCafé"),
         (SnakeCase, "你好 world, café", "你好_world_café"),
         (KebabCase, "你好，world café", "你好-world-café"),
+        # Combining marks (Devanagari vowel signs, decomposed accents) are part
+        # of the word, not separators.
+        (SnakeCase, "नमस्ते दुनिया", "नमस्ते_दुनिया"),
+        (KebabCase, "cafe\u0301 au lait", "cafe\u0301-au-lait"),
     ],
 )
 def test_case_styles_keep_non_ascii_words(attack_cls, plaintext, expected):
