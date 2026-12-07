@@ -162,10 +162,6 @@ func main() {
 	fmt.Println("✅ All YAML files passed validation!")
 }
 
-// isValidSeverity verifies that severity matches standard vulnerability levels.
-// Accepts both English (low/medium/high/critical) and Chinese (低/中/高/严重/危急)
-// severity labels used across the zh/en rule libraries, plus UNKNOWN/"" for
-// rules where no CVSS score is available (e.g. supply-chain advisories).
 // validateVersionExtractors checks the version rules of a fingerprint the way
 // preload.EvalFpVersion will run them. The YAML decoder ignores unknown keys, so
 // a misspelt extractor (e.g. "body_regex" instead of "regex") loads without
@@ -197,6 +193,10 @@ func validateVersionExtractors(fp *parser.FingerPrint) error {
 	return nil
 }
 
+// isValidSeverity verifies that severity matches standard vulnerability levels.
+// Accepts both English (low/medium/high/critical) and Chinese (低/中/高/严重/危急)
+// severity labels used across the zh/en rule libraries, plus UNKNOWN/"" for
+// rules where no CVSS score is available (e.g. supply-chain advisories).
 func isValidSeverity(severity string) bool {
 	switch strings.ToLower(strings.TrimSpace(severity)) {
 	case "info", "low", "medium", "high", "critical",
