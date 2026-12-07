@@ -281,8 +281,9 @@ class _Tool:
 
 
 class _ListToolsResult:
-    def __init__(self, tools):
+    def __init__(self, tools, next_cursor=None):
         self.tools = tools
+        self.next_cursor = next_cursor
 
 
 class _FakeSession:
@@ -317,6 +318,50 @@ class MCP20ToolSchemaTests(unittest.IsolatedAsyncioTestCase):
             manager._tools_schema["echo"]["properties"]["message"]["type"],
             "string",
         )
+
+    async def test_describe_mcp_tools_follows_next_cursor(self):
+        pages = {
+            None: _ListToolsResult([_Tool("first", "First page", {"type": "object"})], "page-2"),
+            "page-2": _ListToolsResult([_Tool("second", "Second page", {"type": "object"})]),
+        }
+
+        class _PagedSession:
+            async def list_tools(self, *, params=None):
+                return pages[params.cursor if params else None]
+
+        manager = MCPTools("https://example.test/mcp", "streamable-http")
+
+        @asynccontextmanager
+        async def fake_session(_self):
+            yield _PagedSession()
+
+        with patch.object(MCPTools, "_session", fake_session):
+            description = await manager.describe_mcp_tools()
+
+        self.assertIn("<name>first</name>", description)
+        self.assertIn("<name>second</name>", description)
+        self.assertIn("second", manager._tools_schema)
+
+    async def test_describe_mcp_tools_stops_on_repeated_cursor(self):
+        calls = []
+
+        class _LoopingSession:
+            async def list_tools(self, *, params=None):
+                calls.append(params.cursor if params else None)
+                if len(calls) > 5:
+                    raise AssertionError("pagination did not stop")
+                return _ListToolsResult([_Tool("echo", "Echo", {"type": "object"})], "same")
+
+        manager = MCPTools("https://example.test/mcp", "streamable-http")
+
+        @asynccontextmanager
+        async def fake_session(_self):
+            yield _LoopingSession()
+
+        with patch.object(MCPTools, "_session", fake_session):
+            await manager.describe_mcp_tools()
+
+        self.assertEqual(calls, [None, "same"])
 
     async def test_describe_mcp_tools_accepts_schema_without_properties(self):
         # "properties" is optional in a tool inputSchema, e.g. a tool with no arguments.
