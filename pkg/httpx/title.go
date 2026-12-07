@@ -41,6 +41,8 @@ func ExtractTitle(resp string) (title string) {
 	if match == nil {
 		return ""
 	}
-	title = strings.TrimSpace(titleSpaceRe.ReplaceAllString(match[1], " "))
-	return html.UnescapeString(title)
+	// Decode entities first so encoded whitespace such as "&#10;" is collapsed
+	// too, matching how a browser builds document.title.
+	title = html.UnescapeString(match[1])
+	return strings.TrimSpace(titleSpaceRe.ReplaceAllString(title, " "))
 }

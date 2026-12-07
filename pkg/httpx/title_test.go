@@ -94,6 +94,10 @@ func TestExtractTitle_MultiLine(t *testing.T) {
 	html := "<html><head>\n<title>\n    Open WebUI\n    - Chat\n</title>\n</head></html>"
 	title := ExtractTitle(html)
 	assert.Equal(t, "Open WebUI - Chat", title, "跨行的 title 应被提取并折叠空白")
+
+	// 实体编码的空白字符也应被折叠
+	title = ExtractTitle("<title>Open&#10;WebUI&#9;</title>")
+	assert.Equal(t, "Open WebUI", title, "实体编码的空白也应被折叠")
 }
 
 // TestExtractTitle_TagSplitAcrossLines 测试 title 开始标签自身跨行
