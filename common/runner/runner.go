@@ -280,17 +280,7 @@ func (r *Runner) extractContent(fullUrl string, resp *httpx.Response, respTime s
 	builder.WriteString(fullUrl)
 
 	builder.WriteString(" [")
-	// 根据状态码设置不同颜色
-	switch {
-	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
-		builder.WriteString(aurora.Green(strconv.Itoa(resp.StatusCode)).String()) // 2xx 绿色
-	case resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest:
-		builder.WriteString(aurora.Yellow(strconv.Itoa(resp.StatusCode)).String()) // 3xx 黄色
-	case resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError:
-		builder.WriteString(aurora.Red(strconv.Itoa(resp.StatusCode)).String()) // 4xx 红色
-	case resp.StatusCode > http.StatusInternalServerError:
-		builder.WriteString(aurora.Bold(aurora.Yellow(strconv.Itoa(resp.StatusCode))).String()) // 5xx 加粗黄色
-	}
+	builder.WriteString(colorStatusCode(resp.StatusCode))
 	builder.WriteString("] ")
 	// 检测是否跳转,跳转则转过去，新建一个结果
 	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
@@ -356,6 +346,24 @@ func (r *Runner) extractContent(fullUrl string, resp *httpx.Response, respTime s
 		Resp:          resp.DataStr,
 	}
 	r.result <- result
+}
+
+// colorStatusCode 根据状态码设置不同颜色。不在 2xx-5xx 内的状态码（如 101）不着色，
+// 但仍会输出，不会在结果行中留下空的 "[]"。
+func colorStatusCode(code int) string {
+	text := strconv.Itoa(code)
+	switch {
+	case code >= http.StatusOK && code < http.StatusMultipleChoices:
+		return aurora.Green(text).String() // 2xx 绿色
+	case code >= http.StatusMultipleChoices && code < http.StatusBadRequest:
+		return aurora.Yellow(text).String() // 3xx 黄色
+	case code >= http.StatusBadRequest && code < http.StatusInternalServerError:
+		return aurora.Red(text).String() // 4xx 红色
+	case code >= http.StatusInternalServerError:
+		return aurora.Bold(aurora.Yellow(text)).String() // 5xx 加粗黄色
+	default:
+		return text
+	}
 }
 
 // runHostRequest 尝试使用 HTTP 和 HTTPS 连接到主机
