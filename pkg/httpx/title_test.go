@@ -88,3 +88,38 @@ func TestExtractTitle_ChineseTitle(t *testing.T) {
 	title := ExtractTitle(html)
 	assert.Equal(t, "腾讯安全平台", title, "中文 title 应正确提取")
 }
+
+// TestExtractTitle_MultiLine 测试 title 文本跨行时也能提取，并按浏览器规则折叠空白
+func TestExtractTitle_MultiLine(t *testing.T) {
+	html := "<html><head>\n<title>\n    Open WebUI\n    - Chat\n</title>\n</head></html>"
+	title := ExtractTitle(html)
+	assert.Equal(t, "Open WebUI - Chat", title, "跨行的 title 应被提取并折叠空白")
+}
+
+// TestExtractTitle_TagSplitAcrossLines 测试 title 开始标签自身跨行
+func TestExtractTitle_TagSplitAcrossLines(t *testing.T) {
+	html := "<html><head><title\n  data-rh=\"true\">Dashboard</title></head></html>"
+	title := ExtractTitle(html)
+	assert.Equal(t, "Dashboard", title, "开始标签跨行时也应能提取")
+}
+
+// TestExtractTitle_SimilarTagName 测试 <titlebar> 等名字以 title 开头的标签不被当作 title
+func TestExtractTitle_SimilarTagName(t *testing.T) {
+	html := "<html><body><titlebar>Not a title</titlebar><title>Real</title></body></html>"
+	title := ExtractTitle(html)
+	assert.Equal(t, "Real", title, "名字以 title 开头的其他标签不应被匹配")
+}
+
+// TestExtractTitle_MalformedTagDoesNotPanic 测试畸形 title 标签不会导致 panic。
+// 扫描目标返回的内容不可信，开始标签里出现 "</" 时旧实现会越界切片并使整个进程崩溃。
+func TestExtractTitle_MalformedTagDoesNotPanic(t *testing.T) {
+	cases := []string{
+		"<title</>X</title>",
+		"<title data-x='</b>'>X</title>",
+		"<title>",
+		"</title><title>",
+	}
+	for _, html := range cases {
+		assert.NotPanics(t, func() { ExtractTitle(html) }, "畸形输入不应 panic: %q", html)
+	}
+}

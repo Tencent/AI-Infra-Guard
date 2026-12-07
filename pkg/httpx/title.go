@@ -26,19 +26,21 @@ import (
 	"golang.org/x/net/html"
 )
 
+// titleRe matches the first <title> element. (?s) lets the title text span
+// lines, since many pages put it on its own line; the closing tag is matched
+// on its own, so the text is taken from the capture group rather than by
+// searching the match for ">" and "</".
+var titleRe = regexp.MustCompile(`(?is)<\s*title\b[^>]*>(.*?)<\s*/\s*title\s*>`)
+
+// titleSpaceRe matches runs of the whitespace a browser collapses in a title.
+var titleSpaceRe = regexp.MustCompile(`[ \t\n\f\r]+`)
+
 // ExtractTitle from a response
 func ExtractTitle(resp string) (title string) {
-	var re = regexp.MustCompile(`(?im)<\s*title.*>(.*?)<\s*/\s*title>`)
-	for _, match := range re.FindAllString(resp, -1) {
-		title = html.UnescapeString(trimTitleTags(match))
-		break
+	match := titleRe.FindStringSubmatch(resp)
+	if match == nil {
+		return ""
 	}
-	return
-}
-
-func trimTitleTags(title string) string {
-	// trim <title>*</title>
-	titleBegin := strings.Index(title, ">")
-	titleEnd := strings.Index(title, "</")
-	return title[titleBegin+1 : titleEnd]
+	title = strings.TrimSpace(titleSpaceRe.ReplaceAllString(match[1], " "))
+	return html.UnescapeString(title)
 }
