@@ -33,6 +33,11 @@ import (
 	"golang.org/x/net/http2"
 )
 
+// gbkContentTypeRe matches a Content-Type that declares a GB2312 or GBK body.
+// Charset names are case-insensitive (RFC 9110 §8.3.2), and servers commonly
+// send "charset=gbk" or "charset=gb2312" in lower case.
+var gbkContentTypeRe = regexp.MustCompile(`(?i)charset\s*=\s*["']?(gb2312|gbk)\b`)
+
 // HTTPX represent an instance of the library client
 type HTTPX struct {
 	client        *retryablehttp.Client
@@ -137,7 +142,7 @@ func (h *HTTPX) do(req *retryablehttp.Request) (*Response, error) {
 		contentType := strings.Join(contentTypes, ";")
 
 		// special cases
-		if strings.Contains(contentType, "charset=GB2312") {
+		if gbkContentTypeRe.MatchString(contentType) {
 			bodyUtf8, err := Decodegbk([]byte(respbodystr))
 			if err == nil {
 				respbodystr = string(bodyUtf8)
