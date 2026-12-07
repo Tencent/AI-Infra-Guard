@@ -15,9 +15,13 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/Tencent/AI-Infra-Guard/common/fingerprints/parser"
 )
 
 func TestFindCaseInsensitivePathCollisions(t *testing.T) {
@@ -121,5 +125,139 @@ func TestIsValidSeverity(t *testing.T) {
 				t.Errorf("isValidSeverity(%q) = %v, want %v", tt.severity, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestValidateVersionExtractors(t *testing.T) {
+	const header = `info:
+  name: test
+  author: test
+  severity: info
+http:
+  - method: GET
+    path: /
+    matchers:
+      - body="test"
+version:
+`
+	tests := []struct {
+		name    string
+		version string
+		wantErr string
+	}{
+		{
+			name: "valid body extractor",
+			version: `  - method: GET
+    path: /version
+    extractor:
+      part: body
+      group: 1
+      regex: '"version":"([0-9.]+)"'
+`,
+		},
+		{
+			name: "valid header extractor",
+			version: `  - method: GET
+    path: /
+    extractor:
+      part: header
+      group: 1
+      regex: 'X-Version:\s*([0-9.]+)'
+`,
+		},
+		{
+			name: "versionrange without extractor",
+			version: `  - method: GET
+    path: /v2
+    matchers:
+      - body="v2"
+    versionrange: '>=2.0.0,<3.0.0'
+`,
+		},
+		{
+			name: "misspelt regex key is ignored by the decoder",
+			version: `  - method: GET
+    path: /openapi.json
+    extractor:
+      body_regex: '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"'
+`,
+			wantErr: "no 'regex'",
+		},
+		{
+			name: "regex that does not compile",
+			version: `  - method: GET
+    path: /version
+    extractor:
+      part: body
+      group: 1
+      regex: '"version":"([0-9.]+"'
+`,
+			wantErr: "invalid extractor regex",
+		},
+		{
+			name: "missing group",
+			version: `  - method: GET
+    path: /version
+    extractor:
+      part: body
+      regex: '"version":"([0-9.]+)"'
+`,
+			wantErr: "'group' must be an integer",
+		},
+		{
+			name: "unknown part",
+			version: `  - method: GET
+    path: /version
+    extractor:
+      part: headers
+      group: 1
+      regex: 'X-Version:\s*([0-9.]+)'
+`,
+			wantErr: "'part' must be",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fp, err := parser.InitFingerPrintFromData([]byte(header + tt.version))
+			if err != nil {
+				t.Fatalf("InitFingerPrintFromData() error = %v", err)
+			}
+			err = validateVersionExtractors(fp)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateVersionExtractors() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("validateVersionExtractors() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestBundledFingerprintVersionExtractors keeps the shipped fingerprints in line
+// with what preload.EvalFpVersion can run.
+func TestBundledFingerprintVersionExtractors(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "data", "fingerprints", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no bundled fingerprints found")
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, err := parser.InitFingerPrintFromData(data)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if err := validateVersionExtractors(fp); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
 	}
 }

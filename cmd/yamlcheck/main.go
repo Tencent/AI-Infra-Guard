@@ -26,7 +26,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Tencent/AI-Infra-Guard/common/fingerprints/parser"
@@ -108,6 +110,10 @@ func main() {
 				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [fingerprint]  %s\n      └─ missing required 'name' field\n", file)
 				hasError = true
 				failCount++
+			} else if err := validateVersionExtractors(fp); err != nil {
+				fmt.Fprintf(os.Stderr, "  ❌  FAIL  [fingerprint]  %s\n      └─ %v\n", file, err)
+				hasError = true
+				failCount++
 			} else {
 				fmt.Printf("  ✅  PASS  [fingerprint]  %s\n", file)
 				passCount++
@@ -160,6 +166,37 @@ func main() {
 // Accepts both English (low/medium/high/critical) and Chinese (低/中/高/严重/危急)
 // severity labels used across the zh/en rule libraries, plus UNKNOWN/"" for
 // rules where no CVSS score is available (e.g. supply-chain advisories).
+// validateVersionExtractors checks the version rules of a fingerprint the way
+// preload.EvalFpVersion will run them. The YAML decoder ignores unknown keys, so
+// a misspelt extractor (e.g. "body_regex" instead of "regex") loads without
+// error but never yields a version. With no version, every CVE rule for the
+// component matches regardless of the deployed release.
+func validateVersionExtractors(fp *parser.FingerPrint) error {
+	for _, rule := range fp.Version {
+		where := fmt.Sprintf("version rule %s %s", rule.Method, rule.Path)
+		if strings.TrimSpace(rule.VersionRange) != "" {
+			continue
+		}
+		ex := rule.Extractor
+		if ex.Regex == "" {
+			return fmt.Errorf("%s: extractor has no 'regex' and the rule has no 'versionrange'", where)
+		}
+		// EvalFpVersion compiles the pattern with a "(?i)" prefix.
+		if _, err := regexp.Compile("(?i)" + ex.Regex); err != nil {
+			return fmt.Errorf("%s: invalid extractor regex: %v", where, err)
+		}
+		if _, err := strconv.Atoi(ex.Group); err != nil {
+			return fmt.Errorf("%s: extractor 'group' must be an integer, got %q", where, ex.Group)
+		}
+		// EvalFpVersion reads the header for "header" and the body for anything
+		// else, so a typo such as "headers" would silently search the body.
+		if ex.Part != "" && ex.Part != "body" && ex.Part != "header" {
+			return fmt.Errorf("%s: extractor 'part' must be \"body\" or \"header\", got %q", where, ex.Part)
+		}
+	}
+	return nil
+}
+
 func isValidSeverity(severity string) bool {
 	switch strings.ToLower(strings.TrimSpace(severity)) {
 	case "info", "low", "medium", "high", "critical",
