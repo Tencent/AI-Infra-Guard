@@ -84,7 +84,8 @@ func parseTokensWithOptions(s1 string, validKeywords []string) ([]Token, error) 
 	for i := 0; i < len(s); {
 		switch x := s[i]; x {
 		case '"':
-			token, newPos, err := parseQuotedText(s, i)
+			preserveRegexEscapes := len(tokens) > 0 && tokens[len(tokens)-1].name == tokenRegexEqual
+			token, newPos, err := parseQuotedText(s, i, preserveRegexEscapes)
 			if err != nil {
 				return nil, err
 			}
@@ -118,15 +119,22 @@ func parseTokensWithOptions(s1 string, validKeywords []string) ([]Token, error) 
 }
 
 // 辅助函数：解析引号内的文本
-func parseQuotedText(s []rune, start int) (Token, int, error) {
+func parseQuotedText(s []rune, start int, preserveRegexEscapes bool) (Token, int, error) {
 	var n []rune
 	i := start + 1
 	for i < len(s) {
-		if s[i] == '\\' { // skip escape '\"'
+		if s[i] == '\\' {
 			if i+1 >= len(s) { // string ends with \, missing escape character
 				return Token{}, 0, errors.New("invalid escape at end of input: " + string(s[start:]))
 			}
-			n = append(n, s[i+1])
+			// 正则匹配 (~=) 仅反转义 '\"' 与 '\\'，保留其余反斜杠序列（如 \s、\d、\{、\.），
+			// 避免 body~= 规则在词法阶段被破坏（如 "^\s*\{" 被剥成 "^s*{"）；
+			// 普通字符串匹配（=、==、!= 等）保持原有转义语义以兼容自定义规则（如 "sample\/text"）。
+			if preserveRegexEscapes && s[i+1] != '"' && s[i+1] != '\\' {
+				n = append(n, '\\', s[i+1])
+			} else {
+				n = append(n, s[i+1])
+			}
 			i += 2
 		} else if s[i] == '"' { // end of quoted
 			return Token{name: tokenText, content: string(n)}, i, nil
