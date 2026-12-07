@@ -25,8 +25,9 @@ class KebabCase(BaseAttack):
 
     def enhance(self, attack: str) -> str:
         """Convert text to kebab-case"""
-        # Split into words (handling all non-alphanumeric characters as separators)
-        parts = re.split(r'[^a-zA-Z0-9]+', attack.strip())
+        # Split into words (handling all non-alphanumeric characters as separators).
+        # \w is Unicode-aware; [^a-zA-Z0-9] deleted CJK and accented words.
+        parts = re.split(r'[\W_]+', attack.strip())
         # Filter out empty strings and convert to lowercase
         parts = [part.lower() for part in parts if part]
         
