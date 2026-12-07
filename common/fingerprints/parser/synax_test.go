@@ -466,3 +466,97 @@ func TestShippedMixedOperatorRulesMatchExplicitGrouping(t *testing.T) {
 		})
 	}
 }
+
+// 每个字段只能使用其求值函数支持的运算符。此前这些组合可以通过编译
+// （包括知识库 API 的校验），却在扫描时 panic("unknown op token")。
+func TestUnsupportedOperatorRejectedAtCompileTime(t *testing.T) {
+	fpRules := []string{
+		`body >= "abc"`,
+		`header < "x"`,
+		`icon > "123"`,
+		`hash <= "abc"`,
+		`body="a" && body > "b"`,
+	}
+	for _, rule := range fpRules {
+		if _, err := transfromRule(rule); err == nil {
+			t.Errorf("fingerprint rule %q should be rejected", rule)
+		}
+	}
+
+	advisoryRules := []string{
+		`version ~= "1\\..*"`,
+		`is_internal ~= "true"`,
+		`is_internal > "true"`,
+		`is_internal == "yes"`,
+		`version < "1.0" || is_internal == "1"`,
+	}
+	for _, rule := range advisoryRules {
+		tokens, err := ParseAdvisorTokens(rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", rule, err)
+		}
+		if _, err := TransFormExp(tokens); err == nil {
+			t.Errorf("advisory rule %q should be rejected", rule)
+		}
+	}
+}
+
+func TestSupportedOperatorsStillCompile(t *testing.T) {
+	fpRules := []string{
+		`body="a"`, `body=="a"`, `body!="a"`, `body~="a.*"`,
+		`header="a"`, `icon="123"`, `hash="abc"`,
+	}
+	for _, rule := range fpRules {
+		if _, err := transfromRule(rule); err != nil {
+			t.Errorf("fingerprint rule %q should compile: %v", rule, err)
+		}
+	}
+
+	advisoryRules := []string{
+		`version="1.0"`, `version=="1.0"`, `version!="1.0"`,
+		`version>"1.0"`, `version<"1.0"`, `version>="1.0"`, `version<="1.0"`,
+		`is_internal=="true"`, `is_internal="false"`, `is_internal!="TRUE"`,
+	}
+	for _, rule := range advisoryRules {
+		tokens, err := ParseAdvisorTokens(rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", rule, err)
+		}
+		if _, err := TransFormExp(tokens); err != nil {
+			t.Errorf("advisory rule %q should compile: %v", rule, err)
+		}
+	}
+}
+
+// is_internal 必须按比较值求值，而不是直接返回扫描目标的 IsInternal。
+func TestAdvisoryEvalIsInternalHonoursValue(t *testing.T) {
+	cases := []struct {
+		rule       string
+		isInternal bool
+		want       bool
+	}{
+		{`is_internal=="true"`, true, true},
+		{`is_internal=="true"`, false, false},
+		{`is_internal=="false"`, true, false},
+		{`is_internal=="false"`, false, true},
+		{`is_internal="false"`, false, true},
+		{`is_internal!="true"`, true, false},
+		{`is_internal!="true"`, false, true},
+		{`is_internal!="false"`, true, true},
+		{`is_internal=="TRUE"`, true, true},
+	}
+	for _, c := range cases {
+		tokens, err := ParseAdvisorTokens(c.rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", c.rule, err)
+		}
+		rule, err := TransFormExp(tokens)
+		if err != nil {
+			t.Fatalf("compile %q: %v", c.rule, err)
+		}
+		got := rule.AdvisoryEval(&AdvisoryConfig{Version: "1.0.0", IsInternal: c.isInternal})
+		if got != c.want {
+			t.Errorf("%q with IsInternal=%v: got %v, want %v", c.rule, c.isInternal, got, c.want)
+		}
+	}
+}
