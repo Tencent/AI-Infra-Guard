@@ -34,7 +34,7 @@ func TestFormatFingerprints(t *testing.T) {
 		want string
 	}{
 		{name: "none", fps: nil, want: ""},
-		{name: "name only", fps: []preload.FpResult{{Name: "open-webui"}}, want: "open-webui"},
+		{name: "name only", fps: []preload.FpResult{{Name: "openwebui"}}, want: "openwebui"},
 		{
 			name: "type and version",
 			fps:  []preload.FpResult{{Name: "ollama", Type: "llm", Version: "0.1.32"}},
@@ -44,9 +44,9 @@ func TestFormatFingerprints(t *testing.T) {
 			name: "several fingerprints stay separate",
 			fps: []preload.FpResult{
 				{Name: "ollama", Version: "0.1.32"},
-				{Name: "open-webui"},
+				{Name: "openwebui"},
 			},
-			want: "ollama:0.1.32, open-webui",
+			want: "ollama:0.1.32, openwebui",
 		},
 	}
 	for _, tt := range tests {
@@ -71,10 +71,10 @@ func TestCallbackScanResultSeparatesFingerprints(t *testing.T) {
 		URL: "http://example.test",
 		Fingers: []preload.FpResult{
 			{Name: "ollama", Version: "0.1.32"},
-			{Name: "open-webui"},
+			{Name: "openwebui"},
 		},
 	})
 
 	require.Len(t, got, 1)
-	assert.Equal(t, "ollama:0.1.32, open-webui", got[0].Fingerprint)
+	assert.Equal(t, "ollama:0.1.32, openwebui", got[0].Fingerprint)
 }
