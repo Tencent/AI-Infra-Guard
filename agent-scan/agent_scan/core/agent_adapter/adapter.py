@@ -189,12 +189,12 @@ class ProviderConfigLoader:
             providers = format_config.get("providers", {})
             if provider_type in providers:
                 provider_conf = providers[provider_type].copy()
-                # Merge format-level settings
+                # Merge format-level settings; provider-level keys take precedence
                 provider_conf["api_format"] = format_config.get("api_format", "custom")
-                provider_conf["request_body_template"] = format_config.get("request_body_template")
-                provider_conf["response_path"] = format_config.get("response_path")
-                provider_conf["auth_type"] = format_config.get("auth_type", provider_conf.get("auth_type", "bearer"))
-                provider_conf["auth_param_name"] = format_config.get("auth_param_name")
+                provider_conf.setdefault("request_body_template", format_config.get("request_body_template"))
+                provider_conf.setdefault("response_path", format_config.get("response_path"))
+                provider_conf.setdefault("auth_type", format_config.get("auth_type", "bearer"))
+                provider_conf.setdefault("auth_param_name", format_config.get("auth_param_name"))
                 if "extra_headers" in format_config:
                     provider_conf.setdefault("extra_headers", {}).update(format_config["extra_headers"])
                 return provider_conf
