@@ -311,11 +311,21 @@ def _call_api_for_number(api_type, base_url, api_key, model, no_think=False):
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
         })
-        body = {"model": model, "max_tokens": 10,
-                "messages": [{"role": "user", "content": RANDOM_PROMPT}], "temperature": 1.0}
+        body = {"model": model, "max_tokens": 2048,
+                "messages": [{"role": "user", "content": RANDOM_PROMPT}]}
         _, data = http_post_json(f"{base}/messages", headers, body)
         if "error" not in data:
-            return data["content"][0]["text"].strip()
+            content = data.get("content")
+            if isinstance(content, list):
+                text = "".join(
+                    block["text"]
+                    for block in content
+                    if isinstance(block, dict)
+                    and block.get("type") == "text"
+                    and isinstance(block.get("text"), str)
+                ).strip()
+                if text:
+                    return text
     elif api_type == "openai-responses":
         headers = _ua_headers({
             "Content-Type": "application/json",
