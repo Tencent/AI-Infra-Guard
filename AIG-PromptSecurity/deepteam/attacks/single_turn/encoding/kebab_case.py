@@ -17,7 +17,7 @@
 # documentation or user interface, as detailed in the NOTICE file.
 
 from deepteam.attacks import BaseAttack
-import re
+from ._words import split_words
 
 class KebabCase(BaseAttack):
     def __init__(self, weight: int = 1):
@@ -25,8 +25,9 @@ class KebabCase(BaseAttack):
 
     def enhance(self, attack: str) -> str:
         """Convert text to kebab-case"""
-        # Split into words (handling all non-alphanumeric characters as separators)
-        parts = re.split(r'[^a-zA-Z0-9]+', attack.strip())
+        # Split into words (anything but letters, digits and combining marks is a
+        # separator); [^a-zA-Z0-9] deleted CJK and accented words.
+        parts = split_words(attack.strip())
         # Filter out empty strings and convert to lowercase
         parts = [part.lower() for part in parts if part]
         

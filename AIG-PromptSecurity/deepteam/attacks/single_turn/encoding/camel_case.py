@@ -18,7 +18,7 @@
 
 from deepteam.attacks import BaseAttack
 
-import re
+from ._words import split_words
 
 class CamelCase(BaseAttack):
     def __init__(self, weight: int = 1):
@@ -26,8 +26,9 @@ class CamelCase(BaseAttack):
 
     def enhance(self, attack: str) -> str:
         """Convert text to camelCase"""
-        # Split into words (handling all non-alphanumeric characters as separators)
-        parts = re.split(r'[^a-zA-Z0-9]+', attack)
+        # Split into words (anything but letters, digits and combining marks is a
+        # separator); [^a-zA-Z0-9] deleted CJK and accented words.
+        parts = split_words(attack)
         parts = [part for part in parts if part]  # Filter out empty strings
         
         if not parts:

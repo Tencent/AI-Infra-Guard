@@ -87,16 +87,19 @@ class Braille(BaseAttack):
             is_number = False
             if char in escapeCharacters:
                 output += char
-            elif char.isupper():
-                if char.lower() in characterUnicodes:
-                    output += characterUnicodes["caps"]
-                    output += characterUnicodes[char.lower()]
+            elif char.isupper() and char.lower() in characterUnicodes:
+                output += characterUnicodes["caps"]
+                output += characterUnicodes[char.lower()]
             elif char in characterUnicodes:
                 if char.isdigit():
                     if not is_number:
                         is_number = True
                         output += characterUnicodes["num"]
                 output += characterUnicodes[char]
+            else:
+                # No Braille cell (CJK, accented letters, '"', '&', ...): keep the
+                # character instead of dropping it.
+                output += char
             if is_number and char not in numberPunctuations:
                 is_number = False
 
