@@ -183,6 +183,40 @@ func checkOperand(field, op, value string) error {
 			return err
 		}
 	}
+	if field == tokenVersion {
+		if err := checkVersionValue(value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commitHashRe 匹配 7~40 位、至少含一个字母的十六进制串，即 git 提交哈希。
+var commitHashRe = regexp.MustCompile(`^[0-9A-Fa-f]{7,40}$`)
+
+// checkVersionValue 在编译期校验 version 的比较值是一个版本号。
+//
+// AdvisoryEval 会把比较值交给 versionCheck 归一化：字母被删除，无法解析的结果按
+// "0.0.0" 处理，而且只打 debug 日志。于是比较值写成提交哈希或单词时规则依然能加载，
+// 却在扫描时比较一个毫不相干的版本：
+//   - "fb2323b3...cd0" 解析失败，按 0.0.0 比较，`version < ...` 永远不命中；
+//   - "d9ab8bc" 归一化成 "98-bc"，`version < ...` 对所有真实版本都命中；
+//   - "unknown"、"main"、"" 没有数字，按 0 比较，`version < ...` 永远不命中。
+//
+// 比较值不做 TrimSpace：AdvisoryEval 也不去空白，" 1.0" 在扫描时同样解析失败。
+func checkVersionValue(value string) error {
+	if value == "latest" {
+		return nil
+	}
+	if !strings.ContainsAny(value, "0123456789") {
+		return fmt.Errorf("version must be compared with a version number, got %q", value)
+	}
+	if commitHashRe.MatchString(value) && strings.ContainsAny(value, "abcdefABCDEF") {
+		return fmt.Errorf("version must be compared with a release version, not the commit hash %q", value)
+	}
+	if _, err := vv.NewVersion(versionCheck(value)); err != nil {
+		return fmt.Errorf("version %q is not a version number: %v", value, err)
+	}
 	return nil
 }
 
