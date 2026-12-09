@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal
 
-from mcp import ClientSession
+from mcp import ClientSession, types
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -243,6 +243,19 @@ class MCPTools:
             sanitized = sanitized[: cls._MAX_DESC_LEN] + "... [truncated]"
         return sanitized
 
+    async def _list_all_tools(self, session: ClientSession) -> list:
+        """Collect every page of `tools/list` by following `next_cursor`."""
+        data = await session.list_tools()
+        tools = list(data.tools)
+        # A server that repeats a cursor would otherwise keep the scan looping forever.
+        seen_cursors = set()
+        while data.next_cursor is not None and data.next_cursor not in seen_cursors:
+            seen_cursors.add(data.next_cursor)
+            params = types.PaginatedRequestParams(cursor=data.next_cursor)
+            data = await session.list_tools(params=params)
+            tools.extend(data.tools)
+        return tools
+
     async def describe_mcp_tools(self) -> str:
         """Return `<mcp_tools>` XML listing tool names and descriptions.
 
@@ -251,7 +264,7 @@ class MCPTools:
         """
         try:
             async with self._session() as session:
-                data = await session.list_tools()
+                tools = await self._list_all_tools(session)
         except BaseExceptionGroup as eg:
             root_cause = self._extract_root_cause(eg)
             raise RuntimeError(f"Failed to fetch MCP tools: {root_cause}") from eg
@@ -259,7 +272,7 @@ class MCPTools:
             raise RuntimeError(f"Failed to fetch MCP tools: {type(e).__name__}: {e}") from e
 
         xml_lines = ["<mcp_tools>"]
-        for t in data.tools:
+        for t in tools:
             # 缓存工具 schema，用于后续参数类型转换
             self._tools_schema[t.name] = t.input_schema
 
