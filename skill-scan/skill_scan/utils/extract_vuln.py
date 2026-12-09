@@ -49,6 +49,54 @@ _TAG_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+_LEVEL_WORDS = {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+}
+_LEVEL_WORD_RE = re.compile(r"^(critical|high|medium|low)\b", re.IGNORECASE)
+_LEVEL_ZH = (("严重", "Critical"), ("高", "High"), ("中", "Medium"), ("低", "Low"))
+# A bare score or "CVSS [v3.1][:] 9.8". A vector string ("CVSS:3.1/AV:N/...")
+# is not a score and is left alone.
+_CVSS_SCORE_RE = re.compile(
+    r"^(?:cvss(?:\s*v?\d(?:\.\d)?)?\s*[:：]?\s*)?(\d{1,2}(?:\.\d+)?)(?![\d./])",
+    re.IGNORECASE,
+)
+
+
+def _normalize_level(level: str) -> str:
+    """Map the model's ``<level>`` text to Critical/High/Medium/Low.
+
+    The prompt leaves the level wording to the model, which also writes
+    Chinese levels ("高", "中"), CVSS scores ("9.8") or a word followed by
+    details ("High (CVSS 8.1)"). calc_skill_score and the SARIF level map
+    only know a few exact spellings, so such a finding used to cost 10
+    points like a Low one and became a SARIF "note". Unrecognized text is
+    returned unchanged.
+    """
+    text = level.strip()
+    match = _LEVEL_WORD_RE.match(text)
+    if match:
+        return _LEVEL_WORDS[match.group(1).lower()]
+    for prefix, canonical in _LEVEL_ZH:
+        if text.startswith(prefix):
+            return canonical
+    match = _CVSS_SCORE_RE.match(text)
+    if match:
+        score = float(match.group(1))
+        if 0 <= score <= 10:
+            # CVSS v3/v4 qualitative severity rating scale.
+            if score >= 9.0:
+                return "Critical"
+            if score >= 7.0:
+                return "High"
+            if score >= 4.0:
+                return "Medium"
+            return "Low"
+    return text
+
+
 def _strip_cdata(value: str) -> str:
     """Unwrap a ``<![CDATA[ ... ]]>`` section if the whole value is one."""
     match = _CDATA_PATTERN.match(value)
@@ -201,7 +249,7 @@ class VulnerabilityExtractor:
             "title": title,
             "description": description,
             "risk_type": risk_type,
-            "level": first("level", "risk_level", "riskLevel"),
+            "level": _normalize_level(first("level", "risk_level", "riskLevel")),
             "suggestion": first("suggestion", "suggested_fix", "suggestedFix"),
         }
         if file_path:
@@ -238,7 +286,7 @@ class VulnerabilityExtractor:
             "title": title.strip(),
             "description": desc.strip(),
             "risk_type": risk_type.strip(),
-            "level": (level or "").strip(),
+            "level": _normalize_level(level or ""),
             "suggestion": (suggestion or "").strip(),
         }
 
