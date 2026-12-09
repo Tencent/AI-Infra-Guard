@@ -151,6 +151,52 @@ func parseAndExpr(stream *tokenStream) (Exp, error) {
 	return expr, nil
 }
 
+// fieldOps 列出每个字段在 Eval / AdvisoryEval 中实际能求值的比较运算符。
+//
+// 词法层面所有比较运算符对任意字段都合法，若不在编译期拦截，
+// `body >= "x"`、`version ~= "1\..*"` 这类规则可以通过加载与知识库校验，
+// 却会在扫描时于求值函数里 panic("unknown op token")，扫描路径上没有 recover，
+// 一条规则就能让整个扫描进程退出。
+var fieldOps = map[string][]string{
+	tokenBody:       {tokenContains, tokenFullEqual, tokenNotEqual, tokenRegexEqual},
+	tokenHeader:     {tokenContains, tokenFullEqual, tokenNotEqual, tokenRegexEqual},
+	tokenIcon:       {tokenContains, tokenFullEqual, tokenNotEqual, tokenRegexEqual},
+	tokenHash:       {tokenContains, tokenFullEqual, tokenNotEqual, tokenRegexEqual},
+	tokenVersion:    {tokenContains, tokenFullEqual, tokenNotEqual, tokenGt, tokenLt, tokenGte, tokenLte},
+	tokenIsInternal: {tokenContains, tokenFullEqual, tokenNotEqual},
+}
+
+// checkOperand 在编译期校验 "字段 运算符 值" 是否可以被求值。
+func checkOperand(field, op, value string) error {
+	supported := false
+	for _, allowed := range fieldOps[field] {
+		if op == allowed {
+			supported = true
+			break
+		}
+	}
+	if !supported {
+		return fmt.Errorf("operator %q is not supported for %s", op, field)
+	}
+	if field == tokenIsInternal {
+		if _, err := parseIsInternalValue(value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseIsInternalValue 解析 is_internal 的比较值，只接受 "true" / "false"（大小写不敏感）。
+func parseIsInternalValue(value string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("is_internal must be compared with \"true\" or \"false\", got %q", value)
+}
+
 // parsePrimary 解析括号语句和基础表达式
 func parsePrimaryExpr(stream *tokenStream) (Exp, error) {
 	tmpToken, err := stream.next()
@@ -180,6 +226,9 @@ func parsePrimaryExpr(stream *tokenStream) (Exp, error) {
 		}
 		if p3.name != tokenText {
 			return nil, errors.New("synax error in" + tmpToken.content + " " + p2.content + " " + p3.content)
+		}
+		if err := checkOperand(tmpToken.name, p2.name, p3.content); err != nil {
+			return nil, err
 		}
 		// 正则缓存对象
 		var dsl dslExp
@@ -402,7 +451,17 @@ func (r *Rule) AdvisoryEval(config *AdvisoryConfig) bool {
 					panic("unknown op token")
 				}
 			case tokenIsInternal:
-				r = config.IsInternal
+				// 比较值已在编译期校验过，这里只需按运算符与之比较；
+				// 此前直接返回 config.IsInternal，`is_internal=="false"` 会被当成 "true" 求值。
+				want, _ := parseIsInternalValue(next.right)
+				switch next.op {
+				case tokenFullEqual, tokenContains:
+					r = config.IsInternal == want
+				case tokenNotEqual:
+					r = config.IsInternal != want
+				default:
+					panic("unknown op token")
+				}
 			default:
 				panic("unknown left token")
 			}
