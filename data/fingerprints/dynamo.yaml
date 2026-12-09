@@ -21,4 +21,6 @@ version:
   - method: GET
     path: /openapi.json
     extractor:
-      body_regex: '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"'
+      part: body
+      group: 1
+      regex: '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"'

@@ -21,6 +21,7 @@ package preload
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -189,4 +190,32 @@ version:
 	version, err := EvalFpVersion(server.URL, hp, *fp)
 	assert.NoError(t, err)
 	assert.Equal(t, "", version)
+}
+
+// TestEvalFpVersionBundledDynamo runs the shipped Dynamo fingerprint against an
+// /openapi.json shaped like the one the Dynamo frontend serves (utoipa puts the
+// crate version in info.version). Without a version every Dynamo CVE rule
+// matches, whatever release is deployed.
+func TestEvalFpVersionBundledDynamo(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/openapi.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"openapi":"3.2.0","info":{"title":"NVIDIA Dynamo OpenAI Frontend",` +
+				`"description":"OpenAI-compatible HTTP API for NVIDIA Dynamo.","license":{"name":"Apache-2.0"},` +
+				`"version":"1.2.0"},"paths":{}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	data, err := os.ReadFile("../../../data/fingerprints/dynamo.yaml")
+	assert.NoError(t, err)
+	fp, err := parser.InitFingerPrintFromData(data)
+	assert.NoError(t, err)
+
+	hp := newHTTPXForTest(t)
+	version, err := EvalFpVersion(server.URL, hp, *fp)
+	assert.NoError(t, err)
+	assert.Equal(t, "1.2.0", version)
 }
