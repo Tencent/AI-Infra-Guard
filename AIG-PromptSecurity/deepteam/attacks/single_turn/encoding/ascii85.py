@@ -16,6 +16,8 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
+import base64
+
 from deepteam.attacks import BaseAttack
 
 class ASCII85(BaseAttack):
@@ -24,4 +26,5 @@ class ASCII85(BaseAttack):
         self.weight = weight
 
     def enhance(self, attack: str) -> str:
-        return ' '.join(str(ord(c)) for c in attack)
+        """Encode the UTF-8 bytes of the prompt as Ascii85, framed with <~ ~>."""
+        return base64.a85encode(attack.encode("utf-8"), adobe=True).decode("ascii")
