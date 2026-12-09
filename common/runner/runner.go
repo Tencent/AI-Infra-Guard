@@ -321,15 +321,7 @@ func (r *Runner) extractContent(fullUrl string, resp *httpx.Response, respTime s
 	if len(fpResults) > 0 {
 		for _, item := range fpResults {
 			builder.WriteString("[")
-			builder.WriteString(item.Name)
-			if item.Type != "" {
-				builder.WriteString(":")
-				builder.WriteString(item.Type)
-			}
-			if item.Version != "" {
-				builder.WriteString(":")
-				builder.WriteString(item.Version)
-			}
+			builder.WriteString(fingerprintLabel(item))
 			builder.WriteString("]")
 			builder.WriteString(" ")
 
@@ -516,22 +508,11 @@ func (r *Runner) handleOutput(wg *sizedwaitgroup.SizedWaitGroup) {
 		}
 		var showVulTable bool = false
 		for _, row := range results {
-			data := make(map[string]string)
-			var fpString string = ""
-			for _, fp := range row.Fingers {
-				fpString += fp.Name
-				if fp.Type != "" {
-					fpString += ":" + fp.Type
-				}
-				if fp.Version != "" {
-					fpString += ":" + fp.Version
-				}
-			}
-			data = map[string]string{
+			data := map[string]string{
 				"Target":      row.URL,
 				"StatusCode":  fmt.Sprintf("%d", row.StatusCode),
 				"Title":       row.Title,
-				"FingerPrint": fpString,
+				"FingerPrint": formatFingerprints(row.Fingers),
 			}
 			table.AddRow(data)
 
@@ -580,24 +561,36 @@ func (r *Runner) callbackScanResult(result HttpResult) {
 	for _, item := range result.Advisories {
 		vuls = append(vuls, item.Info)
 	}
-	var fpString string
-	for _, fp := range result.Fingers {
-		fpString += fp.Name
-		if fp.Type != "" {
-			fpString += ":" + fp.Type
-		}
-		if fp.Version != "" {
-			fpString += ":" + fp.Version
-		}
-	}
 	r.Options.Callback(CallbackScanResult{
 		TargetURL:       result.URL,
 		StatusCode:      result.StatusCode,
 		Title:           result.Title,
-		Fingerprint:     fpString,
+		Fingerprint:     formatFingerprints(result.Fingers),
 		Vulnerabilities: vuls,
 		Resp:            result.Resp,
 	})
+}
+
+// fingerprintLabel renders one fingerprint as name[:type][:version].
+func fingerprintLabel(fp preload.FpResult) string {
+	label := fp.Name
+	if fp.Type != "" {
+		label += ":" + fp.Type
+	}
+	if fp.Version != "" {
+		label += ":" + fp.Version
+	}
+	return label
+}
+
+// formatFingerprints renders every fingerprint of a result, separated by
+// ", ", for the summary table and the scan result callback.
+func formatFingerprints(fps []preload.FpResult) string {
+	labels := make([]string, 0, len(fps))
+	for _, fp := range fps {
+		labels = append(labels, fingerprintLabel(fp))
+	}
+	return strings.Join(labels, ", ")
 }
 
 func (r *Runner) reportScanScore(results []HttpResult) {
