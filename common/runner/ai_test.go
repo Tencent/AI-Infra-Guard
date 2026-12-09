@@ -114,3 +114,34 @@ func TestAnalyzeScreenshotImageFailure(t *testing.T) {
 	assert.Equal(t, model.imageSummary, partial)
 	assert.Nil(t, model.history, "failed image analysis must not trigger report generation")
 }
+
+// The caller (common/agent/tasks.go) records the finding only when Severity is
+// "high" or "medium", so the level the model writes has to be normalized.
+func TestAnalyzeScreenshotNormalizesSeverity(t *testing.T) {
+	for _, test := range []struct {
+		raw  string
+		want string
+	}{
+		{raw: "high", want: "high"},
+		{raw: "High", want: "high"},
+		{raw: "HIGH", want: "high"},
+		{raw: "Medium", want: "medium"},
+		{raw: "高危", want: "high"},
+		{raw: "中危", want: "medium"},
+		{raw: "Low", want: "low"},
+		{raw: "not sure", want: "not sure"},
+		{raw: "", want: ""},
+	} {
+		t.Run(test.raw, func(t *testing.T) {
+			model := &fakeScreenshotAnalysisModel{
+				events: []models.ChatStreamEvent{
+					{Text: "<result><title>T</title><details>D</details><severity>" + test.raw + "</severity><summary>S</summary></result>"},
+				},
+			}
+			_, info, _, err := analyzeScreenshot("https://example.test", "", "en", []byte("screenshot"), model)
+			require.NoError(t, err)
+			require.NotNil(t, info)
+			assert.Equal(t, test.want, info.Severity)
+		})
+	}
+}

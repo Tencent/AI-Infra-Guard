@@ -160,7 +160,12 @@ func analyzeScreenshot(url, resp, language string, shotData []byte, model screen
 	gologger.Infof("敏感信息分析: %s", ret)
 	info := vulstruct.Info{}
 	info.Details = extractTag(ret, "details")
+	// 模型常把等级写成 "High"/"Medium" 或中文"高危"，调用方按 "high"/"medium"
+	// 判断是否记为漏洞，因此先归一化；无法识别的取值保持原样。
 	info.Severity = extractTag(ret, "severity")
+	if severity := normalizeSeverity(info.Severity); severity != SeverityUnknown {
+		info.Severity = severity
+	}
 	info.Summary = extractTag(ret, "title")
 	x := extractTag(ret, "summary")
 	return shotData, &info, x, nil
