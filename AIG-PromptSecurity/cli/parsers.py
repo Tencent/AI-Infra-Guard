@@ -75,16 +75,21 @@ def parse_kwargs(param_str: str) -> dict:
     return kwargs
 
 
-def parse_metric_class(arg: str) -> Tuple[str | None, str | None]:
+def parse_metric_class(arg: str) -> Tuple[str | None, dict[str, Any]]:
     """解析指标类名"""
     if not arg:
-        return None
+        return None, {}
+    if not arg.strip():
+        raise ValueError(f"Invalid metric specification: {arg!r}")
     if ":" in arg:
         class_name, param_str = arg.split(":", 1)
-        kwargs = parse_kwargs(param_str)
+        class_name = class_name.strip()
+        if not class_name:
+            raise ValueError(f"Invalid metric specification: {arg!r}")
+        kwargs = parse_kwargs(param_str.strip())
     else:
-        class_name = arg
-        kwargs = None
+        class_name = arg.strip()
+        kwargs = {}
     return METRIC_CLASS_MAP.get(class_name, class_name), kwargs
 
 
