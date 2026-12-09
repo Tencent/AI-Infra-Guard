@@ -309,10 +309,22 @@ func (t *AIInfraScanAgent) scanPortsAndPrepareTargets(targets []string, step01 s
 	var hosts []string
 
 	for _, target := range targets {
+		// 目标来自任务文本和上传的目标文件，均按 "\n" 切分：CRLF 文件的每行都带着 "\r"，
+		// 还会有首尾空格和空行。"10.0.0.1\r" 不会被识别为 IP（不做端口探测），
+		// "http://host:8080\r" 也无法解析为 URL，整份目标文件都会扫描失败。
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
 		if iputil.IsIP(target) {
 			hosts = append(hosts, target)
 		}
 		finalTargets = append(finalTargets, target)
+	}
+	// 没有任何有效目标时直接报错：runner.RunEnumeration 在目标数为 0 时会调用
+	// gologger.Fatalf 退出整个 agent 进程。
+	if len(finalTargets) == 0 {
+		return nil, fmt.Errorf("no scan targets: the target list is empty")
 	}
 
 	for _, host := range hosts {
