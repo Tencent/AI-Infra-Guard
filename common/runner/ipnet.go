@@ -21,6 +21,7 @@ package runner
 
 import (
 	"encoding/binary"
+	"fmt"
 	"github.com/Tencent/AI-Infra-Guard/common/utils"
 	"net"
 	"strings"
@@ -55,20 +56,35 @@ func Targets(target string) chan string {
 	return results
 }
 
-// IPAddresses returns all the IP addresses in a CIDR
+// IPAddresses returns all the IP addresses in an IPv4 CIDR.
+// IPv6 ranges are not enumerated and return an error.
 func IPAddresses(cidr string) ([]string, error) {
 	_, ipnet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return []string{}, err
 	}
+	if !isIPv4Net(ipnet) {
+		return []string{}, fmt.Errorf("IPv6 CIDR ranges are not supported: %s", cidr)
+	}
 	return IPAddressesIPnet(ipnet), nil
 }
 
-// IPAddressesIPnet returns all IP addresses in an IPNet.
+// isIPv4Net reports whether ipnet is an IPv4 network (4-byte mask).
+func isIPv4Net(ipnet *net.IPNet) bool {
+	return len(ipnet.Mask) == net.IPv4len && ipnet.IP.To4() != nil
+}
+
+// IPAddressesIPnet returns all IP addresses in an IPv4 IPNet.
+// It returns nil for an IPv6 IPNet: reading only the first four bytes of a
+// 16-byte address would turn e.g. 2001:db8::/120 into the unrelated public
+// IPv4 address 32.1.13.184 and scan a third party.
 func IPAddressesIPnet(ipnet *net.IPNet) (ips []string) {
+	if !isIPv4Net(ipnet) {
+		return nil
+	}
 	// convert IPNet struct mask and address to uint32
 	mask := binary.BigEndian.Uint32(ipnet.Mask)
-	start := binary.BigEndian.Uint32(ipnet.IP)
+	start := binary.BigEndian.Uint32(ipnet.IP.To4())
 
 	// find the final address
 	finish := (start & mask) | (mask ^ 0xffffffff)

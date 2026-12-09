@@ -21,6 +21,7 @@ package runner
 import (
 	"testing"
 
+	"github.com/projectdiscovery/hmap/store/hybrid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +146,37 @@ func TestCIDRUpperBoundary(t *testing.T) {
 			})
 		})
 	}
+}
+
+// IPv6 网段以前只读取地址前 4 个字节，2001:db8::/120 会被展开成无关的公网 IPv4
+// 32.1.13.184，fe80::/112 展开成 254.128.0.0，扫描到第三方主机。
+func TestIPv6CIDRDoesNotExpandToIPv4(t *testing.T) {
+	for _, cidr := range []string{"2001:db8::/120", "2001:db8::/16", "fe80::/112", "::ffff:10.0.0.0/120", "2001:db8::1/128"} {
+		t.Run(cidr, func(t *testing.T) {
+			ips, err := IPAddresses(cidr)
+			assert.Error(t, err)
+			assert.Empty(t, ips)
+			assert.Empty(t, collectTargets(Targets(cidr)))
+		})
+	}
+}
+
+// processTargetList 对展开失败的网段保留原有的回退方式（按字面量记一个目标，
+// 请求时解析失败并通过回调上报），但不能再塞进伪造的 IPv4 地址。
+func TestProcessTargetListIPv6CIDRAddsNoIPv4(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultMemoryOptions)
+	require.NoError(t, err)
+	defer hm.Close()
+	r := &Runner{hm: hm}
+
+	r.processTargetList([]string{"2001:db8::/120", "10.0.0.0/31"})
+
+	var got []string
+	hm.Scan(func(k, _ []byte) error {
+		got = append(got, string(k))
+		return nil
+	})
+	assert.ElementsMatch(t, []string{"2001:db8::/120", "10.0.0.0", "10.0.0.1"}, got)
+	assert.NotContains(t, got, "32.1.13.184")
+	assert.Equal(t, 3, r.total)
 }
