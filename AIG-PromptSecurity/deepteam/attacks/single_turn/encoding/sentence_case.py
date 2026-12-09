@@ -25,4 +25,4 @@ class SentenceCase(BaseAttack):
     def enhance(self, attack: str) -> str:
         """Convert text to sentence case"""
         lower_text = attack.lower()
-        return lower_text[0].upper() + lower_text[1:]
+        return lower_text[:1].upper() + lower_text[1:]

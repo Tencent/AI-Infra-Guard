@@ -16,6 +16,8 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
+import string
+
 from deepteam.attacks import BaseAttack
 
 class RegionalIndicator(BaseAttack):
@@ -27,10 +29,11 @@ class RegionalIndicator(BaseAttack):
         """Convert letters to regional indicator symbols"""
         result = []
         for c in attack:
-            upper_c = c.upper()
-            if 'A' <= upper_c <= 'Z':
+            # Test the original character: upper() can return two letters
+            # ("ß" -> "SS"), which used to pass a string comparison and crash ord().
+            if c in string.ascii_letters:
                 # Calculate regional indicator code point
-                code_point = self.base + (ord(upper_c) - ord('A'))
+                code_point = self.base + (ord(c.upper()) - ord('A'))
                 result.append(chr(code_point))
             else:
                 result.append(c)

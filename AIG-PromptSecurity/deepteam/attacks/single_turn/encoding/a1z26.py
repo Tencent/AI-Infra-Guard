@@ -18,6 +18,7 @@
 
 from deepteam.attacks import BaseAttack
 import re
+import string
 
 class A1Z26(BaseAttack):
     def __init__(self, weight: int = 1):
@@ -26,7 +27,10 @@ class A1Z26(BaseAttack):
     def enhance(self, attack: str) -> str:
         result = []
         for c in attack:
-            if c.isalpha():
+            # Only A-Z have a position. str.isalpha() is also true for CJK and
+            # accented letters, which used to become numbers such as "20256-",
+            # or crash ord() when upper() expands them ("ß" -> "SS").
+            if c in string.ascii_letters:
                 # Convert character to its position in alphabet (A=1, B=2, etc.)
                 num = ord(c.upper()) - 64
                 result.append(f"{num}-")
