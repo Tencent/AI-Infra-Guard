@@ -15,9 +15,11 @@
 package vulstruct
 
 import (
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/Tencent/AI-Infra-Guard/common/fingerprints/parser"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -464,5 +466,37 @@ func TestAdvisoryEngine_RealVulns_NameCasingIsIrrelevant(t *testing.T) {
 		results, err := ae.GetAdvisories(variant, "", true)
 		require.NoError(t, err)
 		assert.Equal(t, want, cveSet(results), "casing %q must not change the result", variant)
+	}
+}
+
+// TestOpenWebUIRulesFollowGHSARanges is an INTEGRATION test against the
+// shipped data/vuln and data/vuln_en rules. These Open WebUI rules used the
+// release after the one named in the report as the fixed version, which
+// left out the releases GitHub's reviewed advisories list as still affected.
+// Each case pins the last affected release and the first fixed release from
+// the advisory.
+func TestOpenWebUIRulesFollowGHSARanges(t *testing.T) {
+	cases := []struct {
+		cve, lastAffected, firstFixed string
+	}{
+		{"CVE-2024-6706", "0.3.13", "0.3.14"}, // GHSA-5jp3-wp5v-5363
+		{"CVE-2024-7035", "0.3.15", "0.3.16"}, // GHSA-p5vx-9hj8-cf4h
+		{"CVE-2024-7041", "0.6.2", "0.6.3"},   // GHSA-xcvc-5hgv-phqg
+		{"CVE-2024-7043", "0.3.15", "0.3.16"}, // GHSA-jrhc-9qg9-4qfq
+		{"CVE-2024-8053", "0.5.12", "0.5.13"}, // GHSA-9vf8-xgwm-97r8
+		{"CVE-2025-63681", "0.8.12", "0.9.0"}, // GHSA-frv8-gffc-37px
+	}
+	for _, dir := range []string{"../../data/vuln/open-webui", "../../data/vuln_en/open-webui"} {
+		for _, c := range cases {
+			body, err := os.ReadFile(dir + "/" + c.cve + ".yaml")
+			require.NoError(t, err)
+			ad, err := ReadVersionVul(body)
+			require.NoError(t, err)
+			require.NotNil(t, ad.RuleCompile, "%s/%s has no version rule", dir, c.cve)
+			assert.True(t, ad.RuleCompile.AdvisoryEval(&parser.AdvisoryConfig{Version: c.lastAffected}),
+				"%s/%s: %s is affected (rule %q)", dir, c.cve, c.lastAffected, ad.Rule)
+			assert.False(t, ad.RuleCompile.AdvisoryEval(&parser.AdvisoryConfig{Version: c.firstFixed}),
+				"%s/%s: %s is fixed (rule %q)", dir, c.cve, c.firstFixed, ad.Rule)
+		}
 	}
 }
