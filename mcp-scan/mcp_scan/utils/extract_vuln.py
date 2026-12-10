@@ -32,6 +32,51 @@ _TAG_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+_LEVEL_WORDS = {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+}
+_LEVEL_WORD_RE = re.compile(r"^(critical|high|medium|low)\b", re.IGNORECASE)
+_LEVEL_ZH = (("严重", "Critical"), ("高", "High"), ("中", "Medium"), ("低", "Low"))
+# 纯分值或 "CVSS [v3.1][:] 9.8"。向量串（"CVSS:3.1/AV:N/..."）不是分值，保持原样。
+_CVSS_SCORE_RE = re.compile(
+    r"^(?:cvss(?:\s*v?\d(?:\.\d)?)?\s*[:：]?\s*)?(\d{1,2}(?:\.\d+)?)(?![\d./])",
+    re.IGNORECASE,
+)
+
+
+def _normalize_level(level: str) -> str:
+    """把模型写的 ``<level>`` 归一化为 Critical/High/Medium/Low。
+
+    vuln_review.md 允许模型返回 "CVSS score or High/Medium/Low"，模型也常写中文
+    等级或"等级 + 说明"。calc_mcp_score、SARIF 的 map_level 与前端徽标都只认英文
+    等级词，"9.8"、"高危"、"High (CVSS 8.1)" 之类的取值会被当作最低等级处理。
+    无法识别的取值原样返回。
+    """
+    text = level.strip()
+    match = _LEVEL_WORD_RE.match(text)
+    if match:
+        return _LEVEL_WORDS[match.group(1).lower()]
+    for prefix, canonical in _LEVEL_ZH:
+        if text.startswith(prefix):
+            return canonical
+    match = _CVSS_SCORE_RE.match(text)
+    if match:
+        score = float(match.group(1))
+        if 0 <= score <= 10:
+            # CVSS v3/v4 定性等级划分
+            if score >= 9.0:
+                return "Critical"
+            if score >= 7.0:
+                return "High"
+            if score >= 4.0:
+                return "Medium"
+            return "Low"
+    return text
+
+
 def _strip_cdata(value: str) -> str:
     """如果整个值是一个 ``<![CDATA[ ... ]]>`` 段，剥离外层包裹。"""
     match = _CDATA_PATTERN.match(value)
@@ -99,7 +144,7 @@ class VulnerabilityExtractor:
             "title": title.strip(),
             "description": desc.strip(),
             "risk_type": risk_type.strip(),
-            "level": level.strip() if level else "",
+            "level": _normalize_level(level) if level else "",
             "suggestion": suggestion.strip() if suggestion else "",
         }
 
