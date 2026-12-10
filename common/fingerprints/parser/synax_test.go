@@ -560,3 +560,46 @@ func TestAdvisoryEvalIsInternalHonoursValue(t *testing.T) {
 		}
 	}
 }
+
+// version 的比较值必须是版本号。提交哈希和单词归一化后会变成无关的版本
+// （或解析失败按 0.0.0 处理），规则因此永远命中或永远不命中。
+func TestVersionRejectsNonVersionValues(t *testing.T) {
+	rejected := []string{
+		`version < "fb2323b3deb3ec62b3965526857e77a2264e4cd0"`,
+		`version <= "d7e6970f9fcd8c9e2c7ba4ce2bd0c8d24999d4ac"`,
+		`version < "d9ab8bc"`,
+		`version = "cec2080" || version < "main"`,
+		`version > "0" && version < "unknown"`,
+		`version < ""`,
+		`version < " 1.0.0"`,
+	}
+	for _, rule := range rejected {
+		tokens, err := ParseAdvisorTokens(rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", rule, err)
+		}
+		if _, err := TransFormExp(tokens); err == nil {
+			t.Errorf("advisory rule %q should be rejected", rule)
+		}
+	}
+
+	accepted := []string{
+		`version < "1.11.0rc1"`,
+		`version < "v2026.1.29"`,
+		`version <= "2026.2.19-2"`,
+		`version < "0.5.0b3.dev79"`,
+		`version < "b4882"`,
+		`version < "20240121"`,
+		`version < "2024.09.19"`,
+		`version = "latest"`,
+	}
+	for _, rule := range accepted {
+		tokens, err := ParseAdvisorTokens(rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", rule, err)
+		}
+		if _, err := TransFormExp(tokens); err != nil {
+			t.Errorf("advisory rule %q should compile: %v", rule, err)
+		}
+	}
+}
