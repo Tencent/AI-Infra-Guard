@@ -53,10 +53,10 @@ func GetFaviconBytes(hp *httpx.HTTPX, domain string, resp []byte) ([]byte, error
 		if ok && strings.Contains(strings.ToLower(rel), "icon") {
 			href, ok := s.Attr("href")
 			if ok {
-				// Join domain with href to create absolute URL
-				href, err = url.JoinPath(domain, href)
-				if err == nil {
-					urlList = append(urlList, href)
+				// Resolve href against the page URL so absolute URLs and
+				// query strings (e.g. /icon.png?v=2) are kept intact
+				if resolved, err := resolveIconURL(domain, href); err == nil {
+					urlList = append(urlList, resolved)
 				}
 			}
 		}
@@ -75,4 +75,17 @@ func GetFaviconBytes(hp *httpx.HTTPX, domain string, resp []byte) ([]byte, error
 	}
 
 	return nil, nil
+}
+
+// resolveIconURL resolves an icon href against the base page URL.
+func resolveIconURL(base, href string) (string, error) {
+	b, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	h, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return "", err
+	}
+	return b.ResolveReference(h).String(), nil
 }
