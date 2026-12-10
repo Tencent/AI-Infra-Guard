@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.6.14] - 2026-12-10
+
+### Fixed
+- **Agent**: Read the registered agent id under the state lock (PR #846, 97755a63)
+- **Agent**: Trim AI-Infra-Scan target lines before scanning them (PR #881, d1c8c2c3)
+- **Agent-Scan**: Let provider-level settings override format defaults (PR #870, af688257)
+- **API-Checker**: Extract text block and raise max_tokens for Anthropic sampling (PR #869, 700b56b7)
+- **Data**: Use the GHSA fixed versions for six Open WebUI CVE rules (PR #876, 34512875)
+- **Data**: Widen 16 CVE rules to the releases their GHSA lists as affected (PR #875, f0ba5cdc)
+- **Data**: Reject version rules that compare against a commit hash or a word (PR #874, d33e640d)
+- **Data**: Translate three English rules that were left as placeholders (PR #882, ae27f1f8)
+- **Data**: Use the release version as the CVE-2026-44567 bound (PR #864, a528877b)
+- **Data**: Stop reporting other products' CVEs on seven components (PR #863, eadecaa6)
+- **Data**: Remove rules for CVE IDs that CVE.org has rejected (PR #862, 730140ba)
+- **Skill-Scan**: Normalize finding levels before scoring them (PR #880, 7095bcc3)
+- **MCP-Scan**: Score CVSS-score and worded finding levels by their severity (PR #872, 36321e8e)
+- **MCP-Scan**: Follow next_cursor when listing remote MCP tools (PR #868, 61dc1832)
+- **Runner**: Keep AI-analysis findings whose severity is capitalized (PR #871, 0a9e51e8)
+- **Runner**: Keep multiple fingerprints apart in scan results (PR #860, 106cab5f)
+- **Runner**: Show the status code of targets that answer 500 (PR #861, c0012398)
+- **Runner**: Stop expanding an IPv6 CIDR into an unrelated IPv4 range (PR #854, 1a0f85da)
+- **Fingerprints**: Extract the Dynamo version and reject unusable extractors (PR #856, 758ee120)
+- **Fingerprints**: Preserve regex backslash escapes in quoted rule strings (PR #852, 9186fe80)
+- **Fingerprints**: Reject rule operators a field cannot evaluate (PR #853, 3f3056dc)
+- **Frontend**: Keep assessment progress current in background tabs (8b2540a1)
+- **HTTPX**: Extract multi-line titles and stop panicking on malformed title tags (PR #859, c133ac8f)
+- **HTTPX**: Decode GBK bodies whatever case the Content-Type charset uses (PR #858, 1025de38)
+- **Utils**: Resolve favicon hrefs instead of joining them as paths (PR #851, c5368689)
+- **Prompt-Security**: Stop Braille and the case-style techniques deleting non-ASCII text (PR #867, 1e65f36f)
+- **Prompt-Security**: Stop three encoding techniques crashing on ordinary input (PR #866, 296af8e6)
+- **Prompt-Security**: Make the ASCII85 technique emit Ascii85 (PR #865, 5f390e61)
+
+### Changed
+- **Fingerprints**: Stop probing a fingerprint once one of its rules matches (PR #857, b5de3e7b)
+
+### Contributors
+Alex Castillo González, baijl9924, DjOsa209, Manoj Kumar, O Polar, vastStage
+
 ## [v4.6.13] - 2026-12-03
 
 ### Added
