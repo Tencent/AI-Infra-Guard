@@ -33,6 +33,7 @@ risk classification instead of SkillTrustBench T01-T09.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any
 
 TOOL_NAME = "aig-mcp-scan"
@@ -177,6 +178,19 @@ _KEYWORD_MAP: list[tuple[str, str]] = [
     ("影子", "MCP09"),
 ]
 
+# Keywords that also appear inside ordinary words ("rce" is in "resource",
+# "source" and "enforcement"). They only match as a standalone word.
+_WHOLE_WORD_KEYWORDS = frozenset({"rce"})
+
+
+def _keyword_matches(keyword: str, text_lower: str) -> bool:
+    if keyword in _WHOLE_WORD_KEYWORDS:
+        # Not \b: Python counts CJK characters as word characters, so
+        # \brce\b would miss "存在rce漏洞".
+        pattern = rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])"
+        return re.search(pattern, text_lower) is not None
+    return keyword in text_lower
+
 
 def map_level(level: str) -> str:
     """Normalize a free-text severity level into SARIF's error/warning/note scale."""
@@ -217,7 +231,7 @@ def parse_risk_type(risk_type: str) -> tuple[str, str]:
     # the LLM (e.g. "RCE", "Data Exfiltration", "Prompt Injection") to the
     # appropriate MCP01-MCP10 rule id.
     for keyword, rule_id in _KEYWORD_MAP:
-        if keyword in text_lower:
+        if _keyword_matches(keyword, text_lower):
             table = _RULE_DEFINITIONS["zh"]
             return rule_id, table.get(rule_id, {}).get("name", rule_id)
     return "other", text
