@@ -54,12 +54,11 @@ func init() {
 // 获取第一个非logrus调用函数的名称
 func getCaller() *runtime.Frame {
 	pcs := make([]uintptr, maximumCallerDepth)
-	loggerPackage := "AI-Infra-Guard/internal/gologger/types.go"
 	depth := runtime.Callers(knownLogrusFrames, pcs)
 	frames := runtime.CallersFrames(pcs[:depth])
 	skip := false
 	for f, again := frames.Next(); again; f, again = frames.Next() {
-		if strings.HasSuffix(f.File, loggerPackage) {
+		if strings.HasSuffix(f.File, "/internal/gologger/types.go") {
 			skip = true
 			continue
 		}

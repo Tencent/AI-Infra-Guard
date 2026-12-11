@@ -79,3 +79,15 @@ func TestLoggerConcurrentCallerLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestLoggerWithErrorReportsCaller(t *testing.T) {
+	logger := NewLogger()
+	var buf bytes.Buffer
+	logger.Logrus().SetOutput(&buf)
+
+	logger.WithError(errors.New("test error")).Errorf("wrapped error")
+
+	if line := buf.String(); !strings.Contains(line, "gologger_test.go:") {
+		t.Fatalf("log line does not report the calling file: %q", line)
+	}
+}
