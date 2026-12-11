@@ -141,6 +141,7 @@ export interface MCPReportItem {
 }
 
 export interface MCPScanResult {
+  scanNote?: string;
   target?: string; // Scan target
   plugins?: string[]; // Plugin list
   score?: number; // Score
