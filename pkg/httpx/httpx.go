@@ -231,11 +231,11 @@ func (h *HTTPX) Get(targetUrl string, headers map[string]string) (*Response, err
 // POST on post request
 func (h *HTTPX) POST(targetUrl string, data interface{}, headers map[string]string) (*Response, error) {
 	req, err := h.newRequest("POST", targetUrl, data)
-	if headers != nil {
-		h.setCustomHeaders(req, headers)
-	}
 	if err != nil {
 		return nil, err
+	}
+	if headers != nil {
+		h.setCustomHeaders(req, headers)
 	}
 	return h.do(req)
 }
