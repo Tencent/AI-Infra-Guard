@@ -16,6 +16,7 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
+import shlex
 import subprocess
 from typing import Any
 
@@ -43,7 +44,7 @@ def execute_shell(command: str, timeout: int = 30, cwd: str | None = None) -> di
             timeout = 60 * 60 * 6
 
         result = subprocess.run(
-            str(command), shell=True, capture_output=True, text=True, timeout=timeout, cwd=cwd
+            shlex.split(str(command)), shell=False, capture_output=True, text=True, timeout=timeout, cwd=cwd
         )
 
         output = {
