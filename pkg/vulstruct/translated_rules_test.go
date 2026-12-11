@@ -79,3 +79,24 @@ func TestOpenWebUICVE202430256FixedIn0_1_117(t *testing.T) {
 		}
 	}
 }
+
+func TestLobeHubCVE202639411MatchesFingerprintInBothLanguages(t *testing.T) {
+	for _, locale := range []string{"vuln", "vuln_en"} {
+		t.Run(locale, func(t *testing.T) {
+			ae := NewAdvisoryEngine()
+			path := filepath.Join("../../data", locale, "lobehub", "CVE-2026-39411.yaml")
+			require.NoError(t, ae.LoadFromDirectory(path))
+
+			for _, version := range []string{"", "2.1.47"} {
+				advisories, err := ae.GetAdvisories("LobeChat", version, false)
+				require.NoError(t, err)
+				require.Len(t, advisories, 1, "version %q", version)
+				require.Equal(t, "CVE-2026-39411", advisories[0].Info.CVEName)
+			}
+
+			advisories, err := ae.GetAdvisories("LobeChat", "2.1.48", false)
+			require.NoError(t, err)
+			require.Empty(t, advisories)
+		})
+	}
+}
