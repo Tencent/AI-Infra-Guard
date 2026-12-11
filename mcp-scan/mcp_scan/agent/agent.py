@@ -17,6 +17,7 @@
 # documentation or user interface, as detailed in the NOTICE file.
 
 import os
+import re
 import time
 from typing import Any
 
@@ -307,15 +308,18 @@ class ScanPipeline:
         return result
 
 
-def _warn_if_scan_incomplete(raw_output: str, vuln_results: list, result_meta: dict) -> None:
-    """Mark the scan as possibly-incomplete when both the raw audit output and the
-    extracted vulnerability list are empty.
+# Tags in quoted evidence or comments are not report delimiters. Also skip a
+# CDATA section or comment cut off by end-of-output.
+_CDATA_OR_COMMENT = re.compile(r"<!\[CDATA\[.*?(?:\]\]>|\Z)|<!--.*?(?:-->|\Z)", re.DOTALL)
 
-    Typical scenario: after context compaction drops the accumulated analysis
-    state, the agent finishes with empty output, and calc_mcp_score([]) turns
-    that into a clean "score: 100, no vulnerabilities found" report. Setting an
-    explicit marker keeps empty reports from being misread as "safe".
-    """
+
+def _warn_if_scan_incomplete(raw_output: str | None, vuln_results: list, result_meta: dict) -> None:
+    """Flag missing output or an unfinished final finding without dropping parsed findings."""
+    markup = _CDATA_OR_COMMENT.sub(" ", raw_output or "")
+    if markup.rfind("<vuln>") > markup.rfind("</vuln>"):
+        logger.warning("Scan may be incomplete: the final finding was cut off")
+        result_meta["scanNote"] = "possibly-incomplete"
+        return
     if vuln_results or (raw_output or "").strip():
         # Set scanNote explicitly on complete scans too, so consumers can rely
         # on the key always being present instead of inferring absence == complete.
@@ -749,5 +753,6 @@ You MUST write all content in English.
             result_meta["mcp_negotiation_type"] = mgr.negotiation_type or ""
             result_meta["mcp_transport"] = mgr.transport or ""
 
+        _warn_if_scan_incomplete(vuln_review, vuln_results, result_meta)
         mcpLogger.result_update(result_meta)
         return result_meta

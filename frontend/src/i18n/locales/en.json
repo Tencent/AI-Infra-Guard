@@ -139,6 +139,9 @@
     }
   },
   "mcp": {
+    "incompleteReport": "Report may be incomplete",
+    "incompleteReportDescription": "Only fully parsed findings are shown. The security score is unavailable.",
+    "noParsedFindings": "No complete findings could be read from this report.",
     "scanResult": "MCP Scan Result",
     "scanResultSkill": "Skill Scan Result",
     "vulnerabilities": "Vulnerabilities",

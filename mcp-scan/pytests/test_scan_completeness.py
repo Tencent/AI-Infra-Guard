@@ -26,9 +26,12 @@ marks that case so consumers can distinguish "no vulnerabilities found"
 from "scan did not complete".
 """
 
+import pytest
 from loguru import logger
 
 from mcp_scan.agent.agent import _warn_if_scan_incomplete
+from mcp_scan.utils.extract_vuln import VulnerabilityExtractor
+from mcp_scan.utils.sarif_formatter import to_sarif
 
 
 def _capture_warnings():
@@ -82,3 +85,31 @@ def test_setdefault_does_not_overwrite_existing_scan_note():
     result_meta = {"scanNote": "custom-note"}
     _warn_if_scan_incomplete("some output", [], result_meta)
     assert result_meta["scanNote"] == "custom-note"
+
+
+_COMPLETE_FINDING = (
+    "<vuln><title>Fixture</title><desc>Example</desc>"
+    "<risk_type>MCP01</risk_type><level>Low</level></vuln>"
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "expected_count", "expected_note"),
+    [
+        ("<empty>", 0, "complete"),
+        (_COMPLETE_FINDING, 1, "complete"),
+        ("<vuln><title>Partial", 0, "possibly-incomplete"),
+        (_COMPLETE_FINDING + "<vuln><title>Partial", 1, "possibly-incomplete"),
+        ("<vuln><desc><![CDATA[literal </vuln>", 0, "possibly-incomplete"),
+        (_COMPLETE_FINDING + "<!-- literal <vuln> -->", 1, "complete"),
+    ],
+)
+def test_report_completeness_reaches_sarif(output, expected_count, expected_note):
+    findings = VulnerabilityExtractor().extract_vulnerabilities(output)
+    result = {"results": findings}
+    _warn_if_scan_incomplete(output, findings, result)
+
+    assert result["scanNote"] == expected_note
+    run = to_sarif(result)["runs"][0]
+    assert run["properties"]["scanNote"] == expected_note
+    assert len(run["results"]) == expected_count
