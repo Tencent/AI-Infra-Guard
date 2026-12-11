@@ -50,16 +50,29 @@ def parse_kwargs(param_str: str) -> dict:
     params = []
     buf = ''
     bracket_level = 0
+    quote = None
+    escaped = False
     for c in param_str:
-        if c == '[':
+        if quote:
+            if escaped:
+                escaped = False
+            elif c == '\\':
+                escaped = True
+            elif c == quote:
+                quote = None
+        elif c in ("'", '"') and (
+            bracket_level or ("=" in buf and not buf.partition("=")[2].strip())
+        ):
+            quote = c
+        elif c in "[{(":
             bracket_level += 1
-        elif c == ']':
+        elif c in "]})" and bracket_level:
             bracket_level -= 1
-        if c == ',' and bracket_level == 0:
+        elif c == ',' and bracket_level == 0:
             params.append(buf)
             buf = ''
-        else:
-            buf += c
+            continue
+        buf += c
     if buf:
         params.append(buf)
     
