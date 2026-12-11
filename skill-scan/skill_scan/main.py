@@ -225,6 +225,7 @@ async def main() -> None:
                 logger.info(f"Result saved to: {args.output}")
             except OSError as e:
                 logger.error(f"Failed to write output file {args.output}: {e}")
+                raise SystemExit(1) from e
     except KeyboardInterrupt:
         print("\n\nTask interrupted by user.")
         logger.warning("Task interrupted by user")
