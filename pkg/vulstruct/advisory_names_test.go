@@ -92,3 +92,20 @@ func TestAdvisoryNamesMatchFingerprintNames(t *testing.T) {
 		}
 	}
 }
+
+func TestChatLangChainDoesNotReportExperimentalPackageCVE(t *testing.T) {
+	for _, locale := range []string{"vuln", "vuln_en"} {
+		t.Run(locale, func(t *testing.T) {
+			ae := NewAdvisoryEngine()
+			require.NoError(t, ae.LoadFromDirectory(filepath.Join("../../data", locale, "langchain")))
+
+			// The ChatLangChain fingerprint identifies the web app but extracts no version.
+			advisories, err := ae.GetAdvisories("langchain", "", false)
+			require.NoError(t, err)
+			require.NotEmpty(t, advisories)
+			for _, ad := range advisories {
+				require.NotEqual(t, "CVE-2023-44467", ad.Info.CVEName)
+			}
+		})
+	}
+}
