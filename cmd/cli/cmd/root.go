@@ -35,7 +35,7 @@ var rootCmd = &cobra.Command{
 // Execute 添加所有子命令到根命令并设置标志
 // 这由main.main()调用，仅调用一次
 func Execute() {
-	options.ShowBanner()
+	options.ShowBannerTo(rootCmd.ErrOrStderr())
 	if err := rootCmd.Execute(); err != nil {
 		gologger.Fatalf("执行命令失败: %s\n", err.Error())
 	}
