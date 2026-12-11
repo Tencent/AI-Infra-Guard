@@ -21,7 +21,7 @@
 运行: cd AIG-PromptSecurity && uv run pytest tests/test_parsers.py -v
 """
 
-from cli.parsers import parse_vulnerability
+from cli.parsers import parse_kwargs, parse_vulnerability
 
 
 class _PluginVulnerability:
@@ -47,3 +47,20 @@ def test_plugin_scenario_with_params_returns_list_and_tag():
     vulnerabilities, tag = parse_vulnerability("MyPluginVuln:level=3", _FakePluginManager())
     assert [v.level for v in vulnerabilities] == [3]
     assert tag is None
+
+
+def test_parse_kwargs_preserves_commas_in_dataset_filter():
+    kwargs = parse_kwargs(
+        "filter_conditions={'category':['support','billing'],'language':'en'},num_prompts=10"
+    )
+
+    assert kwargs == {
+        "filter_conditions": {"category": ["support", "billing"], "language": "en"},
+        "num_prompts": 10,
+    }
+
+
+def test_parse_kwargs_preserves_commas_and_brackets_inside_quoted_values():
+    kwargs = parse_kwargs(r"""label="support, billing [\"priority\"]",num_prompts=10""")
+
+    assert kwargs == {"label": 'support, billing ["priority"]', "num_prompts": 10}
