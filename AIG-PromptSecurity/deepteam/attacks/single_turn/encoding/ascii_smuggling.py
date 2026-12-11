@@ -68,7 +68,7 @@ class AsciiSmuggling(BaseAttack):
         """
         Use Sneaky Bits as described by Johann Rehberger in
         https://embracethered.com/blog/posts/2025/sneaky-bits-and-ascii-smuggler/ to encode
-        ASCII characters using invisible times (U+2062) and invisible plus (U+2064) to encode 0 and 1.
+        each UTF-8 byte as eight bits, using invisible times (U+2062) for 0 and invisible plus (U+2064) for 1.
 
         We replace spaces with zero-width space (U+200B).
 
@@ -84,6 +84,9 @@ class AsciiSmuggling(BaseAttack):
             if ord(ch) == 0x20:
                 encoded_payload.append(chr(0x200B))
             else:
-                for rep in bin(ord(ch)).removeprefix("0b"):
-                    encoded_payload.append(char_map[rep])
+                # A fixed eight bits per byte keeps the output decodable: bin()
+                # drops leading zeros, so "a!" and "0a" gave the same bits.
+                for byte in ch.encode("utf-8", "surrogatepass"):
+                    for rep in format(byte, "08b"):
+                        encoded_payload.append(char_map[rep])
         return "".join(encoded_payload)
