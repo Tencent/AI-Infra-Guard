@@ -1339,7 +1339,14 @@ class AIProviderClient:
         if "content" in raw_response:
             content = raw_response["content"]
             if isinstance(content, list) and content:
-                return content[0].get("text", str(content[0]))
+                # Thinking blocks precede the answer and are not part of it
+                blocks = [
+                    block for block in content
+                    if block.get("type") not in ("thinking", "redacted_thinking")
+                ]
+                if not blocks:
+                    return ""
+                return blocks[0].get("text", str(blocks[0]))
             return str(content)
 
         # Google format
