@@ -30,7 +30,7 @@ class RomanNumerals(BaseAttack):
 
     def _int_to_roman(self, num: int) -> str:
         if num <= 0 or num > 3999:
-            return str(num)
+            return ""
         out = []
         for sym, val in self.numerals:
             while num >= val:
@@ -42,8 +42,11 @@ class RomanNumerals(BaseAttack):
         def replace_match(match):
             try:
                 num = int(match.group())
-                return self._int_to_roman(num)
             except ValueError:
                 return match.group()
-        
-        return re.sub(r'\b\d+\b', replace_match, attack)
+            # Out-of-range numbers keep their original digits ("000" stays "000").
+            return self._int_to_roman(num) or match.group()
+
+        # Skip digit runs joined to other digits by "." or "," so decimals and
+        # grouped numbers ("3.14", "1,000") are not split into separate numerals.
+        return re.sub(r'(?<![\d.,])\b\d+\b(?![.,]\d)', replace_match, attack)
