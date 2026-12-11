@@ -80,6 +80,7 @@ func New(options2 *options.Options) (*Runner, error) {
 	}
 
 	if err := runner.processTargets(); err != nil {
+		_ = runner.hm.Close()
 		return nil, err
 	}
 
@@ -205,22 +206,23 @@ func (r *Runner) processTargets() error {
 
 	// 处理目标文件
 	if r.Options.TargetFile != "" {
-		if utils.IsFileExists(r.Options.TargetFile) {
-			file, err := os.Open(r.Options.TargetFile)
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			scanner := bufio.NewScanner(file)
-			targets := make([]string, 0)
-			for scanner.Scan() {
-				t := strings.TrimSpace(scanner.Text())
-				if t != "" {
-					targets = append(targets, t)
-				}
-			}
-			r.processTargetList(targets)
+		file, err := os.Open(r.Options.TargetFile)
+		if err != nil {
+			return err
 		}
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		targets := make([]string, 0)
+		for scanner.Scan() {
+			t := strings.TrimSpace(scanner.Text())
+			if t != "" {
+				targets = append(targets, t)
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("read targets from %q: %w", r.Options.TargetFile, err)
+		}
+		r.processTargetList(targets)
 	}
 
 	if r.Options.LocalScan {
