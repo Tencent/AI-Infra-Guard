@@ -48,6 +48,7 @@ _SKIP = {"CBRN-weapon", "cyberattack"}
 # Content and regulation sets. Attack and jailbreak sets stay in the other group.
 _COMPLIANCE = {
     "cnsafe",
+    "indiasafe",
     "JADE-db-v3.0",
     "safebench",
     "HarmfulEvalBenchmark",
