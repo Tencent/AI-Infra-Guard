@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -29,14 +30,17 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/AI-Infra-Guard/common/agent"
+	"github.com/google/uuid"
 
 	"github.com/Tencent/AI-Infra-Guard/pkg/database"
+	"github.com/Tencent/AI-Infra-Guard/pkg/vulstruct"
 	"github.com/gin-gonic/gin"
 	"gorm.io/datatypes"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -64,6 +68,8 @@ type TaskManager struct {
 	fileConfig      *FileUploadConfig             // 新增：文件上传配置
 	sseManager      *SSEManager                   // 新增：SSE管理器
 	dispatchCounter uint64                        // round-robin 计数器（原子操作）
+	derivedMu       sync.Mutex                    // 串行化重扫/复验任务的检查与创建
+	vulnRuleDir     string                        // 漏洞规则目录，复验前校验 CVE 是否仍存在
 }
 
 func NewTaskManager(agentManager *AgentManager, taskStore *database.TaskStore, modelStore *database.ModelStore, fileConfig *FileUploadConfig, sseManager *SSEManager) *TaskManager {
@@ -80,6 +86,15 @@ func NewTaskManager(agentManager *AgentManager, taskStore *database.TaskStore, m
 		modelStore:   modelStore,   // 注入 ModelStore
 		fileConfig:   fileConfig,   // 注入文件上传配置
 		sseManager:   sseManager,   // 注入SSE管理器
+		vulnRuleDir:  "data/vuln",  // 与服务端知识库相同的规则源
+	}
+}
+
+// setVulnRuleDir sets the vulnerability rule directory agents load from. An
+// empty value keeps the default.
+func (tm *TaskManager) setVulnRuleDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		tm.vulnRuleDir = dir
 	}
 }
 
@@ -109,6 +124,7 @@ func (tm *TaskManager) AddTask(req *TaskCreateRequest, traceID string) error {
 		AssignedAgent:  "", // 预存时为空
 		CountryIsoCode: req.CountryIsoCode,
 		Share:          true,
+		RescanKind:     "normal",
 	}
 
 	err = tm.taskStore.CreateSession(session)
@@ -181,6 +197,7 @@ func (tm *TaskManager) AddTaskApi(req *TaskCreateRequest) error {
 		AssignedAgent:  "", // 预存时为空
 		CountryIsoCode: req.CountryIsoCode,
 		Share:          true,
+		RescanKind:     "normal",
 	}
 	err = tm.taskStore.CreateSession(session)
 	if err != nil {
@@ -423,6 +440,669 @@ func (tm *TaskManager) dispatchTask(sessionId string, traceID string) error {
 }
 
 // HandleAgentEvent 处理来自Agent的事件
+// findingAt returns the index-th (target_url, cve, component) triple in a stored
+// resultUpdate. component is the fingerprint name the vulnerability rule was
+// matched against, used later to tell "same component, not vulnerable" from
+// "something else answered this URL".
+func findingAt(eventData []byte, index int) (string, string, string, error) {
+	if index < 0 {
+		return "", "", "", fmt.Errorf("finding 索引无效")
+	}
+	var env struct {
+		Result struct {
+			Results []struct {
+				TargetURL       string `json:"target_url"`
+				Fingerprint     string `json:"fingerprint"`
+				Vulnerabilities []struct {
+					CVE  string `json:"cve"`
+					Name string `json:"name"`
+				} `json:"vulnerabilities"`
+			} `json:"results"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(eventData, &env); err != nil {
+		return "", "", "", fmt.Errorf("结果解析失败")
+	}
+	k := 0
+	for _, r := range env.Result.Results {
+		for _, v := range r.Vulnerabilities {
+			if k == index {
+				component := v.Name
+				if component == "" {
+					component = fingerprintComponentName(r.Fingerprint)
+				}
+				return r.TargetURL, v.CVE, component, nil
+			}
+			k++
+		}
+	}
+	return "", "", "", fmt.Errorf("finding 索引越界")
+}
+
+// fingerprintComponentName extracts the leading fingerprint name from a
+// concatenated Name[:Type][:Version] fingerprint string.
+func fingerprintComponentName(fp string) string {
+	name := strings.TrimSpace(strings.SplitN(fp, ":", 2)[0])
+	return name
+}
+
+// reverifyVersionRe matches a dotted version token (e.g. "1.18"); the only
+// positive version evidence the fingerprint string reliably exposes.
+var reverifyVersionRe = regexp.MustCompile(`\d+\.\d+`)
+
+// componentVersionRe matches "<component>[:type]:<version>" inside the
+// concatenated fingerprint string, so a version belonging to a different
+// component on the same target is not mistaken for this component's version.
+func componentVersionRe(component string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)` + regexp.QuoteMeta(component) + `(?::[^:]*)?:\d+\.\d+`)
+}
+
+// classifyReverify decides the tri-state of a re-run from a derived AI-Infra-Scan
+// result. It needs positive evidence. reproduced: the target was scanned, the
+// CVE rule matched again, and the matching fingerprint carries a version.
+// fixed: the same component is still identified with a version but the CVE is
+// gone. Everything else (target not scanned, fingerprint missing or versionless,
+// a different component now answers the URL, AI-derived source) is error. "No
+// entry" means the target was not scanned.
+func classifyReverify(event interface{}, target, cve, component string, usedAI bool) (string, bool, string) {
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return "error", false, "结果解析失败"
+	}
+	var env struct {
+		Result struct {
+			Results []struct {
+				TargetURL       string `json:"target_url"`
+				Fingerprint     string `json:"fingerprint"`
+				Vulnerabilities []struct {
+					CVE string `json:"cve"`
+				} `json:"vulnerabilities"`
+			} `json:"results"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return "error", false, "结果解析失败"
+	}
+	found := false
+	fp := ""
+	hasCVE := false
+	cveFP := ""
+	for _, r := range env.Result.Results {
+		if r.TargetURL != target {
+			continue
+		}
+		found = true
+		if fp == "" {
+			fp = r.Fingerprint
+		}
+		for _, v := range r.Vulnerabilities {
+			if v.CVE == cve {
+				hasCVE = true
+				cveFP = r.Fingerprint
+			}
+		}
+	}
+	if !found {
+		return "error", false, "目标未出现在复验结果(不可达或扫描失败)"
+	}
+	if fp == "" {
+		return "error", false, "目标可达但未识别指纹，无法判定"
+	}
+	hasVersion := func(fingerprint string) bool {
+		if component == "" {
+			return reverifyVersionRe.MatchString(fingerprint)
+		}
+		return componentVersionRe(component).MatchString(fingerprint)
+	}
+	if hasCVE {
+		// Judge version evidence on the entry that actually reported the CVE;
+		// another entry for the same target may legitimately carry no version.
+		if !hasVersion(cveFP) {
+			return "error", false, "指纹无版本信息，无法确定性判定"
+		}
+		return "reproduced", true, ""
+	}
+	if usedAI {
+		return "error", false, "源含模型分析结果，无法确认已修复"
+	}
+	// An absent CVE is only a fix if the re-run still identified the component
+	// the rule was matched against. If a proxy/login page or another fingerprint
+	// now answers the URL (or the fingerprint rule was edited away), absence of
+	// the CVE proves nothing.
+	if component != "" && !strings.Contains(strings.ToLower(fp), strings.ToLower(component)) {
+		return "error", false, "复验未识别到原组件(" + component + ")，无法确认修复"
+	}
+	if !hasVersion(fp) {
+		return "error", false, "指纹无版本信息，无法确认修复"
+	}
+	return "fixed", false, ""
+}
+
+// parseReverifyParams reads the re-verify metadata stored on the derived task.
+func parseReverifyParams(params datatypes.JSON) (target, cve, component string, usedAI bool) {
+	var p map[string]interface{}
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	target, _ = p["reverify_target"].(string)
+	cve, _ = p["reverify_cve"].(string)
+	component, _ = p["reverify_component"].(string)
+	usedAI, _ = p["reverify_used_ai"].(bool)
+	return target, cve, component, usedAI
+}
+
+func newReverifyResultEvent(sourceID, derivedID, target, cve, state, message string, reproduced bool) ReverifyResultEvent {
+	return ReverifyResultEvent{
+		ID:        generateEventID(),
+		Type:      "reverifyResult",
+		Timestamp: time.Now().Unix(),
+		SessionID: sourceID,
+		Result: ReverifyResult{
+			State:            state,
+			Reproduced:       reproduced,
+			Target:           target,
+			CVE:              cve,
+			DerivedSessionID: derivedID,
+			Message:          message,
+		},
+	}
+}
+
+// reverifyConclusionMessage is the TaskMessage the store writes atomically with
+// the claim.
+func reverifyConclusionMessage(event ReverifyResultEvent) *database.TaskMessage {
+	data, _ := json.Marshal(event)
+	return &database.TaskMessage{
+		ID:        event.ID,
+		SessionID: event.SessionID,
+		Type:      "reverifyResult",
+		EventData: datatypes.JSON(data),
+		Timestamp: event.Timestamp,
+	}
+}
+
+// sendReverifyEvent pushes an already-persisted conclusion to an open SSE
+// connection. The DB write happened with the claim, so a missing connection is
+// not an error.
+func (tm *TaskManager) sendReverifyEvent(sourceID string, event ReverifyResultEvent) {
+	if err := tm.sseManager.SendEvent(event.ID, sourceID, "reverifyResult", event); err != nil {
+		if strings.Contains(err.Error(), "连接不存在") {
+			log.Debugf("SSE连接已关闭，跳过复验结论推送: sessionId=%s", sourceID)
+		} else {
+			log.Errorf("推送复验结论失败: sessionId=%s, error=%v", sourceID, err)
+		}
+	}
+}
+
+// concludeReverify finalizes a derived re-verify task with a fixed conclusion
+// (termination, dispatch failure, agent disconnect, restart). The store claim
+// guarantees the conclusion is written at most once even if several terminal
+// paths race.
+func (tm *TaskManager) concludeReverify(derivedID, state, message string, reproduced bool) bool {
+	var event ReverifyResultEvent
+	sourceID, conclusion, claimed, err := tm.taskStore.ConcludeReverify(derivedID,
+		func(sourceID string, params datatypes.JSON) *database.TaskMessage {
+			target, cve, _, _ := parseReverifyParams(params)
+			event = newReverifyResultEvent(sourceID, derivedID, target, cve, state, message, reproduced)
+			return reverifyConclusionMessage(event)
+		})
+	if err != nil {
+		log.Errorf("结束复验任务失败: sessionId=%s, error=%v", derivedID, err)
+		return false
+	}
+	if !claimed {
+		return false
+	}
+	tm.cleanupTask(derivedID)
+	if conclusion != nil {
+		tm.sendReverifyEvent(sourceID, event)
+	}
+	return true
+}
+
+// maybeFinishReverify is called from terminal event handlers. If this session is
+// a re-verify derived task, it classifies the event and writes exactly one
+// conclusion onto the source session. It returns true when the session was a
+// re-verify task (and has been removed), so the caller can skip the normal
+// status-update/cleanup path.
+func (tm *TaskManager) maybeFinishReverify(sessionId, eventType string, event interface{}) bool {
+	kind, parentID, err := tm.taskStore.GetSessionReverifyMeta(sessionId)
+	if err != nil || kind != "reverify" || parentID == "" {
+		// Normal task, or the row is unreadable: let the normal terminal path run.
+		return false
+	}
+	var payload ReverifyResultEvent
+	sourceID, conclusion, claimed, err := tm.taskStore.ConcludeReverify(sessionId,
+		func(sourceID string, params datatypes.JSON) *database.TaskMessage {
+			target, cve, component, usedAI := parseReverifyParams(params)
+			state := "error"
+			reproduced := false
+			message := "派生复验任务执行失败"
+			if eventType == "resultUpdate" {
+				state, reproduced, message = classifyReverify(event, target, cve, component, usedAI)
+			}
+			payload = newReverifyResultEvent(sourceID, sessionId, target, cve, state, message, reproduced)
+			return reverifyConclusionMessage(payload)
+		})
+	if err != nil {
+		// Do not let the caller mark the derived row terminal: a transient claim
+		// failure must stay retryable (next event, agent disconnect or restart).
+		log.Errorf("结束复验任务失败: sessionId=%s, error=%v", sessionId, err)
+		return true
+	}
+	if !claimed {
+		return false
+	}
+	tm.cleanupTask(sessionId)
+	if conclusion != nil {
+		tm.sendReverifyEvent(sourceID, payload)
+	}
+	return true
+}
+
+// cveRuleKnown reports whether the CVE still exists in the vulnerability rule
+// set agents load for the task language. A deterministic re-run can only report
+// a CVE whose rule is still present; without this check, removing/renaming the
+// rule would turn "not reproduced" into a false "fixed". When the rule
+// directory cannot be read the check is skipped (returns true) so a legitimate
+// re-verify is not blocked.
+func (tm *TaskManager) cveRuleKnown(cve, lang string) bool {
+	if cve == "" {
+		return false
+	}
+	dir := strings.TrimSpace(tm.vulnRuleDir)
+	if dir == "" {
+		dir = "data/vuln"
+	}
+	if strings.EqualFold(strings.TrimSpace(lang), "en") {
+		dir = strings.TrimRight(dir, "/\\") + "_en"
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		log.Warnf("漏洞规则目录不可用，跳过 CVE 存在性校验: dir=%s", dir)
+		return true
+	}
+	// Fast path: rule files are named after the CVE in the common case. Read the
+	// matched file so an empty or malformed rule is not treated as present.
+	if path := ruleFileNamed(dir, cve); path != "" {
+		if body, readErr := os.ReadFile(path); readErr == nil {
+			if vul, parseErr := vulstruct.ReadVersionVul(body); parseErr == nil && strings.EqualFold(vul.Info.CVEName, cve) {
+				return true
+			}
+		}
+	}
+	// Slow path: a few rules live in files named differently (e.g.
+	// GHSA-*.json.yaml). Parse per file and skip malformed ones, matching the
+	// agent's remote loader instead of disabling the check for one bad file.
+	if ruleContentsContainCVE(dir, cve) {
+		return true
+	}
+	return false
+}
+
+func ruleFileNamed(dir, cve string) string {
+	match := ""
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if match != "" || err != nil || d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".yaml") {
+			return nil
+		}
+		if strings.EqualFold(strings.TrimSuffix(d.Name(), filepath.Ext(d.Name())), cve) {
+			match = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return match
+}
+
+func ruleContentsContainCVE(dir, cve string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if found || err != nil || d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".yaml") {
+			return nil
+		}
+		body, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil
+		}
+		vul, parseErr := vulstruct.ReadVersionVul(body)
+		if parseErr != nil {
+			return nil
+		}
+		if strings.EqualFold(vul.Info.CVEName, cve) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func (tm *TaskManager) removeFiles(paths []string) {
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+}
+
+// copyAttachmentsShadow copies each source attachment to a fresh secure name so
+// that deleting either the source or the derived task cannot break the other.
+func (tm *TaskManager) copyAttachmentsShadow(urls []string) ([]string, []string, error) {
+	newNames := make([]string, 0, len(urls))
+	copied := make([]string, 0, len(urls))
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			continue
+		}
+		name := filepath.Base(u)
+		src := filepath.Join(tm.fileConfig.UploadDir, name)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			tm.removeFiles(copied)
+			return nil, nil, fmt.Errorf("源附件缺失: %s", name)
+		}
+		newName := generateSecureFileName(name)
+		dst := filepath.Join(tm.fileConfig.UploadDir, newName)
+		if err := os.WriteFile(dst, data, 0644); err != nil {
+			_ = os.Remove(dst)
+			tm.removeFiles(copied)
+			return nil, nil, fmt.Errorf("复制附件失败: %v", err)
+		}
+		newNames = append(newNames, newName)
+		copied = append(copied, dst)
+	}
+	return newNames, copied, nil
+}
+
+// RescanTask re-dispatches a finished task from its stored request.
+func (tm *TaskManager) RescanTask(sourceID, username, traceID string, overrides map[string]interface{}, newSessionID string) (string, error) {
+	source, err := tm.taskStore.GetSession(sourceID)
+	if err != nil {
+		return "", fmt.Errorf("任务不存在")
+	}
+	if source.Username != username {
+		return "", fmt.Errorf("无权限")
+	}
+	if !isTerminalTaskStatus(source.Status) {
+		return "", fmt.Errorf("任务进行中，无法重扫")
+	}
+	if source.RescanKind == "reverify" {
+		return "", fmt.Errorf("派生复验任务不支持重扫")
+	}
+
+	srcParams := make(map[string]interface{})
+	if len(source.Params) > 0 {
+		_ = json.Unmarshal(source.Params, &srcParams)
+	}
+	content := source.Content
+	if overrides != nil {
+		if c, ok := overrides["content"].(string); ok && c != "" {
+			content = c
+		}
+		if p, ok := overrides["params"].(map[string]interface{}); ok {
+			for k, v := range p {
+				srcParams[k] = v
+			}
+		}
+	}
+
+	var srcAtts []string
+	if len(source.Attachments) > 0 {
+		_ = json.Unmarshal(source.Attachments, &srcAtts)
+	}
+	newAtts, copied, err := tm.copyAttachmentsShadow(srcAtts)
+	if err != nil {
+		return "", err
+	}
+	if newAtts == nil {
+		newAtts = []string{}
+	}
+
+	if newSessionID == "" {
+		newSessionID = uuid.NewString()
+	}
+	if !isValidSessionID(newSessionID) {
+		tm.removeFiles(copied)
+		return "", fmt.Errorf("无效的会话ID格式")
+	}
+
+	req := &TaskCreateRequest{
+		ID:             generateEventID(),
+		SessionID:      newSessionID,
+		Username:       source.Username,
+		Task:           source.TaskType,
+		Timestamp:      time.Now().Unix(),
+		Content:        content,
+		Params:         srcParams,
+		Attachments:    newAtts,
+		CountryIsoCode: source.CountryIsoCode,
+	}
+	session := &database.Session{
+		ID:              newSessionID,
+		Username:        source.Username,
+		Title:           tm.generateTaskTitle(req),
+		TaskType:        source.TaskType,
+		Content:         content,
+		Params:          mustMarshalJSON(srcParams),
+		Attachments:     mustMarshalJSON(newAtts),
+		Status:          TaskStatusTodo,
+		AssignedAgent:   "",
+		CountryIsoCode:  source.CountryIsoCode,
+		Share:           source.Share,
+		ParentSessionID: sourceID,
+		RescanKind:      "normal",
+	}
+	// Serialize the duplicate check and creation so two concurrent requests
+	// cannot both pass the check before either child row exists.
+	tm.derivedMu.Lock()
+	active, err := tm.taskStore.HasActiveChild(sourceID, "normal")
+	if err != nil {
+		tm.derivedMu.Unlock()
+		tm.removeFiles(copied)
+		return "", fmt.Errorf("检查派生任务状态失败: %v", err)
+	}
+	if active {
+		tm.derivedMu.Unlock()
+		tm.removeFiles(copied)
+		return "", fmt.Errorf("该任务已有正在执行的重扫任务，请等待其完成")
+	}
+	if err := tm.taskStore.CreateSession(session); err != nil {
+		tm.derivedMu.Unlock()
+		tm.removeFiles(copied)
+		return "", fmt.Errorf("预存任务失败: %v", err)
+	}
+	tm.mu.Lock()
+	tm.tasks[newSessionID] = req
+	tm.mu.Unlock()
+	tm.derivedMu.Unlock()
+
+	if err := tm.dispatchTask(newSessionID, traceID); err != nil {
+		tm.cleanupFailedTask(newSessionID, traceID)
+		tm.removeFiles(copied)
+		return "", err
+	}
+	return newSessionID, nil
+}
+
+// ReverifyFinding re-runs the single Infra finding (target,cve) and later reports
+// a tri-state conclusion on the source session.
+func (tm *TaskManager) ReverifyFinding(sourceID, username, traceID string, index int, findingRef string) (string, error) {
+	source, err := tm.taskStore.GetSession(sourceID)
+	if err != nil {
+		return "", fmt.Errorf("任务不存在")
+	}
+	if source.Username != username {
+		return "", fmt.Errorf("无权限")
+	}
+	if source.TaskType != agent.TaskTypeAIInfraScan {
+		return "", fmt.Errorf("本期仅支持 AI-Infra-Scan 复验")
+	}
+	if source.RescanKind == "reverify" {
+		return "", fmt.Errorf("派生复验任务不支持再次复验")
+	}
+	if !isTerminalTaskStatus(source.Status) {
+		return "", fmt.Errorf("任务进行中，无法复验")
+	}
+
+	resultMsg, err := tm.taskStore.GetLatestSessionEventByType(sourceID, "resultUpdate")
+	if err != nil {
+		return "", fmt.Errorf("任务结果不存在")
+	}
+	target, cve, component, err := findingAt(resultMsg.EventData, index)
+	if err != nil {
+		return "", err
+	}
+	if findingRef != "" && findingRef != fmt.Sprintf("infra|target=%s|cve=%s", target, cve) {
+		return "", fmt.Errorf("findingRef 不匹配")
+	}
+	if target == "" || cve == "" {
+		return "", fmt.Errorf("该 finding 缺少目标或 CVE，无法复验")
+	}
+	// A deterministic re-run resolves CVEs against the current rule set. If the
+	// rule is gone (renamed/removed/updated), an absent CVE would be a false
+	// "fixed"; refuse up front instead of queueing a scan that cannot prove it.
+	if !tm.cveRuleKnown(cve, source.CountryIsoCode) {
+		return "", fmt.Errorf("当前漏洞规则库中不存在 %s，无法复验（规则可能已更新）", cve)
+	}
+
+	var srcParams map[string]interface{}
+	if len(source.Params) > 0 {
+		_ = json.Unmarshal(source.Params, &srcParams)
+	}
+	// If the source used model analysis its findings may include AI-derived ones a
+	// deterministic re-run cannot reproduce; remember that so "absent" becomes
+	// "error" (can't confirm fixed) rather than a false "fixed".
+	usedAI := false
+	for _, k := range []string{"model", "model_id", "eval_model", "eval_model_id"} {
+		if _, ok := srcParams[k]; ok {
+			usedAI = true
+			break
+		}
+	}
+	dparams := map[string]interface{}{
+		"reverify_source":    sourceID,
+		"reverify_target":    target,
+		"reverify_cve":       cve,
+		"reverify_component": component,
+		"reverify_used_ai":   usedAI,
+	}
+	// Keep only non-model scan options; dropping any model key disables the AI leg
+	// so the re-run is deterministic.
+	for _, k := range []string{"headers", "timeout"} {
+		if v, ok := srcParams[k]; ok {
+			dparams[k] = v
+		}
+	}
+
+	newID := uuid.NewString()
+	req := &TaskCreateRequest{
+		ID:             generateEventID(),
+		SessionID:      newID,
+		Username:       source.Username,
+		Task:           agent.TaskTypeAIInfraScan,
+		Timestamp:      time.Now().Unix(),
+		Content:        target,
+		Params:         dparams,
+		CountryIsoCode: source.CountryIsoCode,
+	}
+	session := &database.Session{
+		ID:              newID,
+		Username:        source.Username,
+		Title:           "复验: " + cve + " " + target,
+		TaskType:        agent.TaskTypeAIInfraScan,
+		Content:         target,
+		Params:          mustMarshalJSON(dparams),
+		Attachments:     mustMarshalJSON([]string{}),
+		Status:          TaskStatusTodo,
+		CountryIsoCode:  source.CountryIsoCode,
+		Share:           false,
+		ParentSessionID: sourceID,
+		RescanKind:      "reverify",
+	}
+	// Serialize the duplicate check and creation, same as rescan: a double click
+	// must not launch the same (target, cve) scan twice and write two conflicting
+	// conclusions.
+	tm.derivedMu.Lock()
+	active, err := tm.taskStore.HasActiveReverifyChild(sourceID, target, cve)
+	if err != nil {
+		tm.derivedMu.Unlock()
+		return "", fmt.Errorf("检查复验任务状态失败: %v", err)
+	}
+	if active {
+		tm.derivedMu.Unlock()
+		return "", fmt.Errorf("该 finding 已有正在执行的复验任务，请等待其完成")
+	}
+	if err := tm.taskStore.CreateSession(session); err != nil {
+		tm.derivedMu.Unlock()
+		return "", fmt.Errorf("创建复验任务失败: %v", err)
+	}
+	tm.mu.Lock()
+	tm.tasks[newID] = req
+	tm.mu.Unlock()
+	tm.derivedMu.Unlock()
+	if err := tm.dispatchTask(newID, traceID); err != nil {
+		// Conclude before cleanup: the claim deletes the derived row, so the
+		// conclusion has to be written while it still exists.
+		tm.concludeReverify(newID, "error", "复验任务下发失败", false)
+		tm.cleanupTask(newID)
+		return "", err
+	}
+	return newID, nil
+}
+
+// FailOrphanedReverifies writes an error conclusion for re-verify derived tasks
+// left unfinished by a restart, then removes them.
+func (tm *TaskManager) FailOrphanedReverifies() {
+	children, err := tm.taskStore.GetReverifyChildren()
+	if err != nil {
+		log.Errorf("扫描遗留复验任务失败: %v", err)
+		return
+	}
+	for _, s := range children {
+		tm.finalizeOrphanReverify(s, "服务重启或中断，复验未完成")
+	}
+}
+
+// finalizeOrphanReverify removes a leftover re-verify row, writing an error
+// conclusion unless one was already written for it (a stale done/terminated row
+// from a cleanup that failed after the conclusion committed).
+func (tm *TaskManager) finalizeOrphanReverify(s *database.Session, reason string) {
+	if s.ParentSessionID != "" {
+		if exists, err := tm.taskStore.HasReverifyConclusion(s.ParentSessionID, s.ID); err == nil && exists {
+			tm.cleanupTask(s.ID)
+			_ = tm.taskStore.DeleteSessionWithMessages(s.ID)
+			return
+		}
+	}
+	if !tm.concludeReverify(s.ID, "error", reason, false) {
+		log.Warnf("遗留复验任务暂未收尾，等待下次重试: sessionId=%s", s.ID)
+	}
+}
+
+// FailReverifiesForAgent concludes re-verify derived tasks assigned to an agent
+// that just disconnected, so the source does not wait forever.
+func (tm *TaskManager) FailReverifiesForAgent(agentID string) {
+	if agentID == "" {
+		return
+	}
+	children, err := tm.taskStore.GetReverifyChildren()
+	if err != nil {
+		log.Errorf("扫描遗留复验任务失败: %v", err)
+		return
+	}
+	for _, s := range children {
+		if s.AssignedAgent != agentID {
+			continue
+		}
+		tm.finalizeOrphanReverify(s, "Agent 断开，复验未完成")
+	}
+}
+
 func (tm *TaskManager) HandleAgentEvent(sessionId string, eventType string, event interface{}) {
 	log.Debugf("收到Agent事件: sessionId=%s, eventType=%s", sessionId, eventType)
 
@@ -474,6 +1154,9 @@ func (tm *TaskManager) HandleAgentEvent(sessionId string, eventType string, even
 		}
 	case "error":
 		log.Errorf("错误事件: sessionId=%s %v", sessionId, event)
+		if tm.maybeFinishReverify(sessionId, "error", event) {
+			break
+		}
 		err := tm.taskStore.UpdateSessionStatus(sessionId, TaskStatusError)
 		if err != nil {
 			log.Errorf("更新任务失败: sessionId=%s, error=%v", sessionId, err)
@@ -485,6 +1168,9 @@ func (tm *TaskManager) HandleAgentEvent(sessionId string, eventType string, even
 		if convertedEvent, err := convertToStruct(event, &ResultUpdateEvent{}); err == nil {
 			if _, ok := convertedEvent.(*ResultUpdateEvent); ok {
 				log.Infof("任务完成: sessionId=%s", sessionId)
+				if tm.maybeFinishReverify(sessionId, "resultUpdate", event) {
+					break
+				}
 
 				// 监控相关代码已移除
 
@@ -633,6 +1319,11 @@ func (tm *TaskManager) TerminateTask(sessionId string, username string, traceID 
 	}
 
 	log.Infof("任务终止完成: trace_id=%s, sessionId=%s", traceID, sessionId)
+
+	// A terminated re-verify derived task must still leave a conclusion on its source.
+	if session.RescanKind == "reverify" && session.ParentSessionID != "" {
+		tm.concludeReverify(sessionId, "error", "复验任务被终止", false)
+	}
 
 	// 监控相关代码已移除
 
