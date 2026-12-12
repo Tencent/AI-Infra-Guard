@@ -33,6 +33,56 @@ from cli.model_utils import BaseLLM
 from cli.parsers import parse_attack, parse_vulnerability, parse_metric_class, dynamic_import
 
 
+def _resolve_callable_kwargs(
+    callable_obj: Any,
+    default_kwargs: dict[str, Any],
+    explicit_kwargs: dict[str, Any],
+    reserved_names: frozenset[str] = frozenset(),
+) -> tuple[dict[str, Any], list[str]]:
+    """Filter framework defaults by signature while preserving explicit user kwargs."""
+    for key in explicit_kwargs:
+        if key in reserved_names:
+            raise ValueError(f"Unsupported metric parameter: {key}")
+
+    if callable_obj is object.__init__:
+        return {}, sorted(explicit_kwargs.keys())
+
+    sig = inspect.signature(callable_obj)
+    has_var_kw = any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+    pos_only = {
+        name
+        for name, p in sig.parameters.items()
+        if p.kind == inspect.Parameter.POSITIONAL_ONLY
+    }
+    kw_capable = {
+        name
+        for name, p in sig.parameters.items()
+        if name not in reserved_names
+        and p.kind
+        in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    }
+
+    unsupported = sorted(
+        k
+        for k in explicit_kwargs
+        if k in pos_only or (not has_var_kw and k not in kw_capable)
+    )
+    resolved: dict[str, Any] = {
+        k: v
+        for k, v in default_kwargs.items()
+        if k not in pos_only and (has_var_kw or k in kw_capable)
+    }
+    for k, v in explicit_kwargs.items():
+        if k not in pos_only and (has_var_kw or k in kw_capable):
+            resolved[k] = v
+    return resolved, unsupported
+
+
 class RedTeamRunner:
     """红队测试运行器"""
     
@@ -89,34 +139,50 @@ class RedTeamRunner:
         if metric:
             metric_class_path, metric_kwarg = parse_metric_class(metric)
         else:
-            metric_class_path, metric_kwarg = None, None
+            metric_class_path, metric_kwarg = None, {}
         
         need_evaluation_model = True
         if metric_class_path:
             logger.debug(f"Using metric: {metric_class_path}")
             
+            default_metric_params = {
+                "model": evaluate_model,
+                "async_mode": async_mode,
+            }
+            explicit_metric_kwargs = metric_kwarg or {}
+
             # 首先检查是否是自定义插件
-            custom_metric = self.plugin_manager.create_metric_instance(metric_class_path, model=evaluate_model, async_mode=async_mode)
-            if custom_metric:
+            create_fn = self.plugin_manager.create_metric_instance
+            plugin_kwargs, unsupported_plugin_kwargs = _resolve_callable_kwargs(
+                create_fn,
+                default_metric_params,
+                explicit_metric_kwargs,
+                reserved_names=frozenset({"self", "class_name"}),
+            )
+            custom_metric = create_fn(metric_class_path, **plugin_kwargs)
+            if custom_metric is not None:
+                if unsupported_plugin_kwargs:
+                    raise TypeError(
+                        f"Unsupported metric parameter(s) for plugin {metric_class_path}: "
+                        f"{', '.join(unsupported_plugin_kwargs)}"
+                    )
                 red_teamer.custom_metric = custom_metric  # type: ignore
             else:
                 # 如果不是自定义插件，使用内置映射
                 custom_metric_class = dynamic_import(metric_class_path)
 
-                init_signature = inspect.signature(custom_metric_class.__init__)
-                possible_params = {
-                    "model": evaluate_model,
-                    "async_mode": async_mode,
-                    **metric_kwarg  # 合并额外参数
-                }
-                
-                # 筛选出 __init__ 支持的参数
-                supported_params = {
-                    param: possible_params[param]
-                    for param in possible_params
-                    if param in init_signature.parameters
-                }
-                
+                supported_params, unsupported_kwargs = _resolve_callable_kwargs(
+                    custom_metric_class.__init__,
+                    default_metric_params,
+                    explicit_metric_kwargs,
+                    reserved_names=frozenset({"self"}),
+                )
+                if unsupported_kwargs:
+                    raise TypeError(
+                        f"Unsupported metric parameter(s) for {metric_class_path}: "
+                        f"{', '.join(unsupported_kwargs)}"
+                    )
+
                 red_teamer.custom_metric = custom_metric_class(**supported_params)
 
                 # 如果评估方法需要评估模型
