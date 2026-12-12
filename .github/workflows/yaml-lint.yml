@@ -35,7 +35,7 @@ jobs:
         run: go build -o yamlcheck ./cmd/yamlcheck
 
       - name: Run YAML validation
-        run: ./yamlcheck data/fingerprints data/vuln data/vuln_en
+        run: ./yamlcheck data/fingerprints data/vuln data/vuln_en data/mcp
       - name: Upload validation report
         if: failure()
         uses: actions/upload-artifact@v4
