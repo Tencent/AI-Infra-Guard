@@ -20,7 +20,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal
 
@@ -214,6 +214,8 @@ class MCPTools:
 
     # 工具描述最大长度，防止超长描述注入大量指令
     _MAX_DESC_LEN = 500
+    # 单次 list_* 分页抓取最大页数，防止恶意服务器无限返回新游标导致 DoS
+    _MAX_PAGINATION_PAGES = 100
 
     # 需要净化的 prompt injection 指令模式
     _INJECTION_PATTERNS = [
@@ -243,6 +245,33 @@ class MCPTools:
             sanitized = sanitized[: cls._MAX_DESC_LEN] + "... [truncated]"
         return sanitized
 
+    async def _collect_paginated(
+        self, fetch: Callable[..., Awaitable[Any]], attr: str
+    ) -> list[Any]:
+        """Collect pages of a cursor-paginated MCP list endpoint safely."""
+        data = await fetch()
+        if data is None:
+            return []
+        items = list(getattr(data, attr, None) or [])
+        # Guard against repeated cursors and unbounded unique-cursor pagination DoS.
+        seen_cursors: set[str] = set()
+        pages = 1
+        next_cursor = getattr(data, "next_cursor", None)
+        while next_cursor is not None and next_cursor not in seen_cursors:
+            if pages >= self._MAX_PAGINATION_PAGES:
+                raise RuntimeError(
+                    f"MCP pagination exceeded maximum page limit ({self._MAX_PAGINATION_PAGES})"
+                )
+            seen_cursors.add(next_cursor)
+            params = types.PaginatedRequestParams(cursor=next_cursor)
+            data = await fetch(params=params)
+            pages += 1
+            if data is None:
+                break
+            items.extend(getattr(data, attr, None) or [])
+            next_cursor = getattr(data, "next_cursor", None)
+        return items
+
     async def _list_all_tools(self, session: ClientSession) -> list:
         """Collect every page of `tools/list` by following `next_cursor`."""
         data = await session.list_tools()
@@ -255,6 +284,80 @@ class MCPTools:
             data = await session.list_tools(params=params)
             tools.extend(data.tools)
         return tools
+
+    async def list_remote_prompts(self) -> list[dict[str, Any]]:
+        """Fetch remote MCP prompts with pagination and sanitize untrusted metadata."""
+        try:
+            async with self._session() as session:
+                prompts = await self._collect_paginated(session.list_prompts, "prompts")
+        except ExceptionGroup as eg:
+            root_cause = self._sanitize_description(self._extract_root_cause(eg))
+            raise RuntimeError(f"Failed to fetch MCP prompts: {root_cause}") from None
+        except Exception as e:
+            err_detail = self._sanitize_description(f"{type(e).__name__}: {e}")
+            raise RuntimeError(f"Failed to fetch MCP prompts: {err_detail}") from None
+
+        result: list[dict[str, Any]] = []
+        for prompt in prompts:
+            arguments = []
+            for arg in getattr(prompt, "arguments", None) or []:
+                arg_entry: dict[str, Any] = {
+                    "name": self._sanitize_description(str(arg.name)),
+                    "description": self._sanitize_description(
+                        getattr(arg, "description", None) or ""
+                    ),
+                    "required": bool(getattr(arg, "required", False)),
+                }
+                arg_title = getattr(arg, "title", None)
+                if arg_title:
+                    arg_entry["title"] = self._sanitize_description(str(arg_title))
+                arguments.append(arg_entry)
+
+            entry: dict[str, Any] = {
+                "name": self._sanitize_description(str(prompt.name)),
+                "description": self._sanitize_description(
+                    getattr(prompt, "description", None) or ""
+                ),
+                "arguments": arguments,
+            }
+            title = getattr(prompt, "title", None)
+            if title:
+                entry["title"] = self._sanitize_description(str(title))
+            result.append(entry)
+        return result
+
+    async def list_remote_resources(self) -> list[dict[str, Any]]:
+        """Fetch remote MCP resources with pagination and sanitize untrusted metadata."""
+        try:
+            async with self._session() as session:
+                resources = await self._collect_paginated(session.list_resources, "resources")
+        except ExceptionGroup as eg:
+            root_cause = self._sanitize_description(self._extract_root_cause(eg))
+            raise RuntimeError(f"Failed to fetch MCP resources: {root_cause}") from None
+        except Exception as e:
+            err_detail = self._sanitize_description(f"{type(e).__name__}: {e}")
+            raise RuntimeError(f"Failed to fetch MCP resources: {err_detail}") from None
+
+        result: list[dict[str, Any]] = []
+        for resource in resources:
+            entry: dict[str, Any] = {
+                "uri": self._sanitize_description(str(resource.uri)),
+                "name": self._sanitize_description(str(resource.name)),
+                "description": self._sanitize_description(
+                    getattr(resource, "description", None) or ""
+                ),
+            }
+            title = getattr(resource, "title", None)
+            if title:
+                entry["title"] = self._sanitize_description(str(title))
+            mime_type = getattr(resource, "mime_type", None)
+            if mime_type is not None:
+                entry["mime_type"] = self._sanitize_description(str(mime_type))
+            size = getattr(resource, "size", None)
+            if size is not None:
+                entry["size"] = size
+            result.append(entry)
+        return result
 
     async def describe_mcp_tools(self) -> str:
         """Return `<mcp_tools>` XML listing tool names and descriptions.
