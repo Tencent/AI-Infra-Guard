@@ -115,7 +115,14 @@ func (m *AgentTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	var argv []string
 	argv = append(argv, "run", "--no-project", "main.py")
 	argv = append(argv, "-m", params.EvalModel.Model)
-	argv = append(argv, "-k", params.EvalModel.ApiKey)
+	// agent-scan reads LLM_API_KEY from the environment when --api_key is
+	// omitted. Keeping the key out of argv means it never shows up in ps or
+	// the command log. Only set it when non-empty so an inherited LLM_API_KEY
+	// still works.
+	var credentialEnv []string
+	if params.EvalModel.ApiKey != "" {
+		credentialEnv = append(credentialEnv, "LLM_API_KEY="+params.EvalModel.ApiKey)
+	}
 	argv = append(argv, "-u", params.EvalModel.BaseUrl)
 	argv = append(argv, "--agent_provider", tmpFile.Name())
 	argv = append(argv, "--language", language)
@@ -154,7 +161,7 @@ func (m *AgentTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	}
 	err = utils.RunCmdWithContext(ctx, agentScanDir, uvBin, argv, func(line string) {
 		ParseStdoutLine(m.Server, agentScanDir, tasks, line, callbacks, &config, false)
-	})
+	}, credentialEnv...)
 	return err
 }
 
