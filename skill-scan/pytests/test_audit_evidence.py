@@ -436,3 +436,16 @@ def test_agent_executes_all_tool_calls_and_returns_combined_results():
     follow_up = agent.history[-1]["content"]
     assert "skill contents" in follow_up
     assert "script contents" in follow_up
+
+
+def test_truncated_history_tool_result_points_to_bounded_reread():
+    # The omitted part of a truncated tool result is not cached anywhere the
+    # agent can read, so the summary must not hand out a dead cache_id.
+    agent = object.__new__(BaseAgent)
+    result = agent._build_history_tool_result(
+        "read_file", {"file_path": "big.py"}, "x" * 50000
+    )
+    assert "truncated_in_history=true" in result
+    assert "cache_id" not in result
+    assert "start_line/max_lines" in result
+    assert not hasattr(agent, "tool_cache")
