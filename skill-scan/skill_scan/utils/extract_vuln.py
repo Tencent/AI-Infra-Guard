@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from typing import Any
 
 VALID_VERDICTS = frozenset({"normal", "suspicious", "malicious"})
@@ -187,7 +188,7 @@ class VulnerabilityExtractor:
                 if vuln_info:
                     vulnerabilities.append(vuln_info)
             except Exception as e:
-                print(f"Error parsing vulnerability block #{i}: {e}")
+                print(f"Error parsing vulnerability block #{i}: {e}", file=sys.stderr)
                 continue
 
         if vulnerabilities:
@@ -279,7 +280,10 @@ class VulnerabilityExtractor:
 
         # Validate required fields
         if not all([title, desc, risk_type]):
-            print(f"Vulnerability block #{index} is missing required fields, skipping")
+            print(
+                f"Vulnerability block #{index} is missing required fields, skipping",
+                file=sys.stderr,
+            )
             return None
 
         result: dict[str, Any] = {
