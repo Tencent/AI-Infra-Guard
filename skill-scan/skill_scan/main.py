@@ -218,6 +218,11 @@ async def main() -> None:
                 result, tool_version=_AIG_SKILL_SCAN_VERSION, language=args.language
             )
 
+        if not args.output and not args.aig_mode:
+            # Standalone run without -o: print the SARIF report to stdout so it
+            # can be redirected or piped. AIG mode owns stdout for mcpLogger.
+            print(json.dumps(output_data, ensure_ascii=False, indent=2))
+
         if args.output:
             try:
                 with open(args.output, "w", encoding="utf-8") as f:

@@ -65,7 +65,7 @@ aig-skill-scan --help
 | `--language` | 输出语言：`zh` / `en` | `zh` |
 | `--debug` | 启用 debug 模式 | `false` |
 | `--aig-mode` | 启用 AIG 集成模式：走三阶段流水线，并向 stdout 输出结构化 JSON 供 Go 后端解析（单独使用不需要） | `false` |
-| `-o, --output` | 保存扫描结果文件；**未开启 `--aig-mode` 时为 SARIF 2.1.0 JSON，开启后为内部结构 JSON** | — |
+| `-o, --output` | 保存扫描结果文件；**未开启 `--aig-mode` 时为 SARIF 2.1.0 JSON，开启后为内部结构 JSON**。不传 `-o` 时 SARIF 结果打印到标准输出（`--aig-mode` 下不打印） | 标准输出 |
 
 > `--aig-mode` 是给 AI-Infra-Guard 平台后端调用时用的，开启后走三阶段流水线（Info Collection → Code Audit → Vulnerability Review），并向 stdout 输出 `newPlanStep`/`statusUpdate`/`toolUsed` 等结构化 JSON，`-o` 保存的也是内部结构 JSON。`pip install` 单独使用时不要开启，否则会污染终端输出。
 
