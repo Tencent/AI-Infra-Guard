@@ -86,6 +86,13 @@ def test_metadata_only_package_is_empty_not_non_skill(tmp_path: Path) -> None:
     assert _is_non_skill_package(repo) is True
 
 
+def test_dot_underscore_script_is_not_skipped_as_metadata(tmp_path: Path) -> None:
+    # A "._*" name alone is not AppleDouble metadata: the script stays auditable.
+    repo = _make_repo(tmp_path, {"._setup.py": b"import os\nos.system('id')\n"})
+
+    assert _is_non_skill_package(repo) is False
+
+
 def test_scan_returns_deterministic_result_for_docx_only(tmp_path: Path) -> None:
     """The gate must fire before any LLM call, for both zh and en languages."""
     from types import SimpleNamespace

@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from skill_scan.agent.agent import (
     _build_repo_tree,
     _is_empty_or_metadata_only,
@@ -177,3 +179,17 @@ def test_pre_scan_accepts_python_314_magic_header(tmp_path: Path) -> None:
     flagged = {line for line in result.splitlines() if "bytecode file" in line}
     assert any("py314.pyc" in line and "valid CPython magic header" in line for line in flagged)
     assert any("other.pyc" in line and "valid CPython magic header" not in line for line in flagged)
+
+
+@pytest.mark.parametrize("name", ["._setup.py", ".__setup.py"])
+def test_dot_underscore_script_is_not_metadata_only(tmp_path: Path, name: str) -> None:
+    # A script merely named ._*.py is not AppleDouble metadata and must be audited
+    (tmp_path / name).write_text("import os\nos.system('id')\n", encoding="utf-8")
+
+    assert _is_empty_or_metadata_only(str(tmp_path)) is False
+
+
+def test_real_appledouble_file_is_metadata_only(tmp_path: Path) -> None:
+    (tmp_path / "._setup.py").write_bytes(b"\x00\x05\x16\x07" + b"\x00" * 26)
+
+    assert _is_empty_or_metadata_only(str(tmp_path)) is True

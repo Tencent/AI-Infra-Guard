@@ -72,7 +72,6 @@ class BaseAgent:
         self.history = []
         self.original_task = ""
         self.summary_memory = ""
-        self.tool_cache: dict[str, str] = {}
         # Context compaction threshold
         self.max_history_tokens = max(int((llm.context_window or 128000) * 0.6), 1)
         self.keep_recent_msgs = 8
@@ -494,11 +493,13 @@ class BaseAgent:
         tool_args: dict,
         tool_result: str,
     ) -> str:
-        """Truncate an overly long tool result, keeping a preview + cache_id."""
+        """Truncate an overly long tool result, keeping a preview.
+
+        The omitted part is not kept anywhere the agent can reach, so the
+        summary tells it to re-read the source in bounded ranges instead.
+        """
         if len(tool_result) <= _MAX_HISTORY_TOOL_RESULT_CHARS:
             return tool_result
-        cache_id = str(uuid.uuid4())[:8]
-        self.tool_cache[cache_id] = tool_result
         args_text = json.dumps(tool_args, ensure_ascii=False, default=str)
         if len(args_text) > 1000:
             args_text = f"{args_text[:1000]}..."
@@ -506,7 +507,7 @@ class BaseAgent:
         omitted_chars = len(tool_result) - len(preview)
         logger.info(
             f"Tool result truncated in history: tool={tool_name}, "
-            f"original_chars={len(tool_result)}, cache_id={cache_id}"
+            f"original_chars={len(tool_result)}"
         )
         return (
             "[tool_result_summary]\n"
@@ -514,10 +515,11 @@ class BaseAgent:
             f"args={args_text}\n"
             f"original_chars={len(tool_result)}\n"
             f"truncated_in_history=true\n"
-            f"cache_id={cache_id}\n"
             "preview=\n"
             f"{preview}\n"
-            f"... (history truncated, omitted_chars={omitted_chars})"
+            f"... (history truncated, omitted_chars={omitted_chars}; "
+            "the omitted part is not cached: to inspect it, call the tool again "
+            "on a narrower range, e.g. read_file with start_line/max_lines or grep)"
         )
 
     async def _format_final_output(self) -> str:
