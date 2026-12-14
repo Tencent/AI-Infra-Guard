@@ -88,7 +88,15 @@ func ReadVersionVul(body []byte) (*VersionVul, error) {
 		return nil, err
 	}
 	advisory.Info.Details = strings.TrimSpace(advisory.Info.Details)
-	advisory.Info.References = advisory.References
+	topRefs := normalizeReferences(advisory.References)
+	infoRefs := normalizeReferences(advisory.Info.References)
+	if len(topRefs) > 0 {
+		advisory.References = topRefs
+		advisory.Info.References = topRefs
+	} else {
+		advisory.References = infoRefs
+		advisory.Info.References = infoRefs
+	}
 
 	if advisory.Rule == "" {
 		advisory.RuleCompile = nil
@@ -118,4 +126,16 @@ func ReadVersionVul(body []byte) (*VersionVul, error) {
 
 	advisory.RuleCompile = dsl
 	return &advisory, nil
+}
+
+// normalizeReferences trims whitespace and drops empty reference entries so
+// blank YAML placeholders (e.g. `references: [""]`) do not mask valid links.
+func normalizeReferences(refs []string) []string {
+	var cleaned []string
+	for _, ref := range refs {
+		if trimmed := strings.TrimSpace(ref); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	return cleaned
 }
