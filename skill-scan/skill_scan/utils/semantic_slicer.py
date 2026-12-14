@@ -34,6 +34,8 @@ import os
 import re
 from dataclasses import dataclass
 
+from skill_scan.utils.path_safety import is_path_within, resolve_root
+
 from skill_scan.utils.loging import logger
 from skill_scan.utils.text_decoder import TextDecodeError, read_text_file
 
@@ -672,10 +674,18 @@ def slice_semantic_text(
 def _iter_semantic_files(repo_dir: str) -> list[str]:
     """Return relative POSIX paths of pure semantic files sorted by audit priority."""
     candidates: list[str] = []
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in _SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        )
         for fname in sorted(files):
             fpath = os.path.join(root, fname)
+            if not is_path_within(fpath, resolved_root, root_resolved=True):
+                continue
             rel = os.path.relpath(fpath, repo_dir).replace(os.sep, "/")
             if is_semantic_file(rel):
                 candidates.append(rel)
@@ -702,10 +712,13 @@ def collect_semantic_chunks(
         return []
 
     collected: list[SemanticChunk] = []
+    resolved_root = resolve_root(repo_dir)
     for rel_path in _iter_semantic_files(repo_dir):
         if len(collected) >= max_chunks:
             break
         abs_path = os.path.join(repo_dir, rel_path)
+        if not is_path_within(abs_path, resolved_root, root_resolved=True):
+            continue
         try:
             if os.path.getsize(abs_path) > max_file_size:
                 logger.info(
