@@ -21,11 +21,12 @@ package utils
 
 import (
 	"bytes"
-	"github.com/Tencent/AI-Infra-Guard/pkg/httpx"
+	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/Tencent/AI-Infra-Guard/pkg/httpx"
 )
 
 // GetFaviconBytes retrieves the favicon bytes from a website
@@ -65,10 +66,13 @@ func GetFaviconBytes(hp *httpx.HTTPX, domain string, resp []byte) ([]byte, error
 	// Add default favicon.ico URL as fallback
 	urlList = append(urlList, faviconUrl)
 
-	// Try each URL until we successfully get a favicon
+	// Try each URL until we successfully get a non-empty 2xx favicon response
 	for _, u := range urlList {
 		httpResp, err := hp.Get(u, nil)
-		if err != nil {
+		if err != nil || httpResp == nil {
+			continue
+		}
+		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices || len(httpResp.Data) == 0 {
 			continue
 		}
 		return httpResp.Data, nil
