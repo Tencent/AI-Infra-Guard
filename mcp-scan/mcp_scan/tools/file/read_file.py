@@ -21,6 +21,7 @@ from typing import Any
 
 from mcp_scan.tools.registry import register_tool
 from mcp_scan.utils.loging import logger
+from mcp_scan.utils.path_safety import is_path_within
 from mcp_scan.utils.tool_context import ToolContext
 
 
@@ -28,13 +29,7 @@ def _is_path_allowed(file_path: str, context: ToolContext | None) -> bool:
     if not context or not context.folder:
         return False
 
-    allowed_root = os.path.realpath(context.folder)
-    target_path = os.path.realpath(file_path)
-
-    try:
-        return os.path.commonpath([allowed_root, target_path]) == allowed_root
-    except ValueError:
-        return False
+    return is_path_within(file_path, context.folder)
 
 
 @register_tool

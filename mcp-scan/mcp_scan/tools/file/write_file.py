@@ -20,6 +20,7 @@ import os
 from typing import Any
 
 from mcp_scan.utils.loging import logger
+from mcp_scan.utils.path_safety import is_path_within, resolve_root
 from mcp_scan.utils.tool_context import ToolContext
 
 
@@ -35,10 +36,14 @@ def write_file(file_path: str, content: str, context: ToolContext = None) -> dic
         包含成功状态和消息的字典
     """
     try:
+        if not context or not context.folder:
+            return {"success": False, "message": f"Path is not allowed: {file_path}"}
         # 创建目录（如果不存在）
         directory = os.path.realpath(os.path.dirname(file_path))
-        folder = os.path.realpath(context.folder)
-        if os.path.commonpath([directory, folder]) != folder:
+        folder = resolve_root(context.folder)
+        if not is_path_within(directory, folder, root_resolved=True) or not is_path_within(
+            file_path, folder, root_resolved=True
+        ):
             return {"success": False, "message": f"Path is not allowed: {file_path}"}
         if directory and not os.path.exists(directory):
             os.makedirs(directory, exist_ok=True)

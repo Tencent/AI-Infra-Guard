@@ -32,6 +32,7 @@ from typing import List, Tuple
 
 from mcp_scan.utils import strip_surrogates
 from mcp_scan.utils.loging import logger
+from mcp_scan.utils.path_safety import is_path_within, resolve_root
 
 # High-risk pattern definitions: (pattern name, regex, description)
 _PATTERNS: List[Tuple[str, re.Pattern, str]] = [
@@ -120,9 +121,15 @@ def pre_scan(repo_dir: str) -> str:
     Returns an empty string if no high-risk patterns are found.
     """
     findings: List[dict] = []
+    resolved_root = resolve_root(repo_dir)
 
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in _SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _SKIP_FILES:
                 continue
@@ -130,6 +137,8 @@ def pre_scan(repo_dir: str) -> str:
             if ext in _SKIP_EXTS:
                 continue
             fpath = os.path.join(root, fname)
+            if not is_path_within(fpath, resolved_root, root_resolved=True):
+                continue
             try:
                 if os.path.getsize(fpath) > _MAX_FILE_SIZE:
                     continue

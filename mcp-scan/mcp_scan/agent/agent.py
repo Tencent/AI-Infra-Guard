@@ -26,6 +26,7 @@ from mcp_scan.utils import strip_surrogates
 from mcp_scan.utils.aig_logger import mcpLogger
 from mcp_scan.utils.extract_vuln import VulnerabilityExtractor, extract_result
 from mcp_scan.utils.loging import logger
+from mcp_scan.utils.path_safety import is_path_within, resolve_root
 from mcp_scan.utils.pre_scan import pre_scan
 from mcp_scan.utils.project_analyzer import analyze_language, calc_mcp_score, get_top_language
 from mcp_scan.utils.prompt_manager import prompt_manager
@@ -51,10 +52,18 @@ _METADATA_PREFIXES = (".__", "._")
 
 def _is_empty_or_metadata_only(repo_dir: str) -> bool:
     """Check whether the directory is empty or contains only OS metadata files"""
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d not in _TREE_SKIP_DIRS]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in _TREE_SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _TREE_SKIP_FILES:
+                continue
+            if not is_path_within(os.path.join(root, fname), resolved_root, root_resolved=True):
                 continue
             is_meta = (
                 fname in _METADATA_FILENAMES
@@ -69,8 +78,14 @@ def _build_repo_tree(repo_dir: str, max_files: int = 200) -> str:
     """Generate a repo directory tree string to inject directly into the initial prompt"""
     lines = []
     total = 0
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in _TREE_SKIP_DIRS)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in _TREE_SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        )
         rel_root = os.path.relpath(root, repo_dir)
         depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
         indent = "  " * depth
@@ -80,6 +95,8 @@ def _build_repo_tree(repo_dir: str, max_files: int = 200) -> str:
             if os.path.splitext(fname)[1] in _TREE_SKIP_EXTS:
                 continue
             if fname in _TREE_SKIP_FILES:
+                continue
+            if not is_path_within(os.path.join(root, fname), resolved_root, root_resolved=True):
                 continue
             if total >= max_files:
                 lines.append(f"{indent}  ... (超过 {max_files} 个文件，已截断)")
