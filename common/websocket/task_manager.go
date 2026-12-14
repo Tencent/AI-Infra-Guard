@@ -924,6 +924,19 @@ type MergeChunksResult struct {
 	FileSize int64  `json:"fileSize"` // 文件大小
 }
 
+// isWithinBaseDir reports whether targetPath is contained within baseDir.
+// Both paths should be cleaned absolute paths (or resolved to the same canonical root).
+func isWithinBaseDir(baseDir, targetPath string, allowEqual bool) bool {
+	rel, err := filepath.Rel(filepath.Clean(baseDir), filepath.Clean(targetPath))
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return allowEqual
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // validatePathSafety 验证路径安全性，确保路径在基础目录内
 func (tm *TaskManager) validatePathSafety(targetPath string) error {
 	// 获取基础目录的绝对路径
@@ -942,7 +955,7 @@ func (tm *TaskManager) validatePathSafety(targetPath string) error {
 	cleanPath := filepath.Clean(absPath)
 
 	// 验证目标路径是否在基础目录内
-	if !strings.HasPrefix(cleanPath, baseDir+string(filepath.Separator)) && cleanPath != baseDir {
+	if !isWithinBaseDir(baseDir, cleanPath, true) {
 		return fmt.Errorf("路径越界: %s 不在 %s 内", cleanPath, baseDir)
 	}
 
@@ -1479,25 +1492,72 @@ func (tm *TaskManager) extractFileNameFromURL(url string) string {
 func (tm *TaskManager) DownloadFile(sessionId string, fileUrl string, username string, c *gin.Context, traceID string) error {
 	log.Infof("开始文件下载: trace_id=%s, sessionId=%s, fileUrl=%s, username=%s", traceID, sessionId, fileUrl, username)
 
-	filename := strings.TrimLeft(fileUrl, "/")
-	filePath, _ := filepath.Abs(filepath.Join(tm.fileConfig.UploadDir, filename))
-
-	if !strings.HasPrefix(filePath, tm.fileConfig.UploadDir) {
+	baseDir, err := filepath.Abs(tm.fileConfig.UploadDir)
+	if err != nil {
+		log.Errorf("获取上传目录失败: trace_id=%s, uploadDir=%s, error=%v", traceID, tm.fileConfig.UploadDir, err)
 		return fmt.Errorf("文件路径不合法")
 	}
 
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		log.Errorf("本地文件不存在: trace_id=%s, filePath=%s", traceID, filePath)
-		return fmt.Errorf("文件不存在")
+	filename := strings.TrimLeft(fileUrl, "/")
+	rawPath := filepath.Join(baseDir, filename)
+	if err := tm.validatePathSafety(rawPath); err != nil {
+		log.Warnf("文件路径越界被拦截: trace_id=%s, fileUrl=%s, error=%v", traceID, fileUrl, err)
+		return fmt.Errorf("文件路径不合法")
 	}
 
-	fileInfo, err := os.Stat(filePath)
+	filePath, err := filepath.Abs(rawPath)
+	if err != nil || !isWithinBaseDir(baseDir, filePath, false) {
+		return fmt.Errorf("文件路径不合法")
+	}
+
+	resolvedBase, err := filepath.EvalSymlinks(baseDir)
 	if err != nil {
-		log.Errorf("获取文件信息失败: trace_id=%s, filePath=%s, error=%v", traceID, filePath, err)
+		if os.IsNotExist(err) {
+			log.Errorf("上传目录不存在: trace_id=%s, baseDir=%s", traceID, baseDir)
+			return fmt.Errorf("文件不存在")
+		}
+		log.Errorf("解析上传目录真实路径失败: trace_id=%s, baseDir=%s, error=%v", traceID, baseDir, err)
+		return fmt.Errorf("文件路径不合法")
+	}
+
+	resolvedPath, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			log.Errorf("本地文件不存在: trace_id=%s, filePath=%s", traceID, filePath)
+			return fmt.Errorf("文件不存在")
+		}
+		log.Errorf("解析文件真实路径失败: trace_id=%s, filePath=%s, error=%v", traceID, filePath, err)
+		return fmt.Errorf("文件路径不合法")
+	}
+
+	if !isWithinBaseDir(resolvedBase, resolvedPath, false) {
+		log.Warnf("软链接路径越界被拦截: trace_id=%s, fileUrl=%s, resolvedPath=%s", traceID, fileUrl, resolvedPath)
+		return fmt.Errorf("文件路径不合法")
+	}
+
+	// 打开解析后的文件并校验非目录，避免在校验失败前写出响应头
+	file, err := os.Open(resolvedPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			log.Errorf("本地文件不存在: trace_id=%s, filePath=%s", traceID, resolvedPath)
+			return fmt.Errorf("文件不存在")
+		}
+		log.Errorf("打开文件失败: trace_id=%s, filePath=%s, error=%v", traceID, resolvedPath, err)
+		return fmt.Errorf("打开文件失败: %v", err)
+	}
+	defer file.Close()
+
+	fileInfo, err := file.Stat()
+	if err != nil {
+		log.Errorf("获取文件信息失败: trace_id=%s, filePath=%s, error=%v", traceID, resolvedPath, err)
 		return fmt.Errorf("获取文件信息失败: %v", err)
 	}
+	if fileInfo.IsDir() {
+		log.Warnf("拒绝下载目录路径: trace_id=%s, filePath=%s", traceID, resolvedPath)
+		return fmt.Errorf("文件路径不合法")
+	}
 
-	log.Debugf("文件信息获取成功: trace_id=%s, filePath=%s, size=%d", traceID, filePath, fileInfo.Size())
+	log.Debugf("文件信息获取成功: trace_id=%s, filePath=%s, size=%d", traceID, resolvedPath, fileInfo.Size())
 
 	// 8. 设置响应头
 	// 获取文件的MIME类型
@@ -1518,22 +1578,14 @@ func (tm *TaskManager) DownloadFile(sessionId string, fileUrl string, username s
 	// 设置Content-Length
 	c.Header("Content-Length", fmt.Sprintf("%d", fileInfo.Size()))
 
-	// 9. 打开文件并流式传输
-	file, err := os.Open(filePath)
-	if err != nil {
-		log.Errorf("打开文件失败: trace_id=%s, filePath=%s, error=%v", traceID, filePath, err)
-		return fmt.Errorf("打开文件失败: %v", err)
-	}
-	defer file.Close()
-
-	// 10. 流式传输文件内容
+	// 9. 流式传输文件内容
 	written, err := io.Copy(c.Writer, file)
 	if err != nil {
-		log.Errorf("文件传输失败: trace_id=%s, filePath=%s, error=%v", traceID, filePath, err)
+		log.Errorf("文件传输失败: trace_id=%s, filePath=%s, error=%v", traceID, resolvedPath, err)
 		return fmt.Errorf("传输文件失败: %v", err)
 	}
 	log.Infof("文件下载成功: trace_id=%s, sessionId=%s, fileName=%s, fileSize=%d, transmittedSize=%d",
-		traceID, sessionId, filePath, fileInfo.Size(), written)
+		traceID, sessionId, resolvedPath, fileInfo.Size(), written)
 	return nil
 }
 
