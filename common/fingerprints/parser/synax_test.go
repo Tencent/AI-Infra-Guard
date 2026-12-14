@@ -603,3 +603,36 @@ func TestVersionRejectsNonVersionValues(t *testing.T) {
 		}
 	}
 }
+
+// 未提取到版本时，version 比较应按"未知"保守成立，但 is_internal 等其它
+// 条件仍须正常求值，避免 is_internal=="true" 的规则在本地扫描上误报。
+func TestAdvisoryEvalUnknownVersionKeepsKnownPredicates(t *testing.T) {
+	cases := []struct {
+		rule       string
+		isInternal bool
+		want       bool
+	}{
+		{`is_internal=="true"`, false, false},
+		{`is_internal=="true"`, true, true},
+		{`is_internal=="true" && version < "5.0.0"`, false, false},
+		{`is_internal=="true" && version < "5.0.0"`, true, true},
+		{`is_internal!="true" && version >= "1.0.0"`, false, true},
+		{`version < "1.0.0"`, false, true},
+		{`version >= "1.0.0"`, false, true},
+		{`version != "1.0.0"`, false, true},
+	}
+	for _, c := range cases {
+		tokens, err := ParseAdvisorTokens(c.rule)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", c.rule, err)
+		}
+		rule, err := TransFormExp(tokens)
+		if err != nil {
+			t.Fatalf("compile %q: %v", c.rule, err)
+		}
+		got := rule.AdvisoryEval(&AdvisoryConfig{IsInternal: c.isInternal, VersionUnknown: true})
+		if got != c.want {
+			t.Errorf("%q with IsInternal=%v, VersionUnknown=true: got %v, want %v", c.rule, c.isInternal, got, c.want)
+		}
+	}
+}
