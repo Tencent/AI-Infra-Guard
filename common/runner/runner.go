@@ -619,7 +619,11 @@ func (r *Runner) createOutputFile() (*os.File, error) {
 	if r.Options.Output == "" {
 		return nil, nil
 	}
-	return os.OpenFile(r.Options.Output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
+	mode := os.O_APPEND
+	if r.Options.JSON {
+		mode = os.O_TRUNC
+	}
+	return os.OpenFile(r.Options.Output, os.O_CREATE|os.O_WRONLY|mode, 0666)
 }
 
 // writeResult 写入扫描结果

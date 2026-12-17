@@ -20,6 +20,11 @@ package runner
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/AI-Infra-Guard/common/fingerprints/preload"
@@ -87,4 +92,46 @@ func TestResultsJSONUsesExistingScanResultSchema(t *testing.T) {
 	require.NotContains(t, payload, "human readable")
 	require.Equal(t, payload, "["+results[0].JSON()+"]")
 	require.Equal(t, "[]", ResultsJSON(nil))
+}
+
+func scanToFile(t *testing.T, target, output string, jsonOutput bool) {
+	t.Helper()
+	opts := baseOptions([]string{target})
+	opts.Output = output
+	opts.JSON = jsonOutput
+	r, err := New(opts)
+	require.NoError(t, err)
+	defer r.Close()
+	r.RunEnumeration()
+}
+
+func TestRepeatedScanToSameOutputFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	t.Run("json replaces the previous report", func(t *testing.T) {
+		output := filepath.Join(t.TempDir(), "result.json")
+		for i := 0; i < 2; i++ {
+			scanToFile(t, server.URL, output, true)
+
+			payload, err := os.ReadFile(output)
+			require.NoError(t, err)
+			var results []HttpResult
+			require.NoError(t, json.Unmarshal(payload, &results), "scan %d wrote: %s", i+1, payload)
+			require.Len(t, results, 1)
+			require.Equal(t, server.URL, results[0].URL)
+		}
+	})
+
+	t.Run("text keeps appending", func(t *testing.T) {
+		output := filepath.Join(t.TempDir(), "result.txt")
+		scanToFile(t, server.URL, output, false)
+		scanToFile(t, server.URL, output, false)
+
+		payload, err := os.ReadFile(output)
+		require.NoError(t, err)
+		require.Equal(t, 2, strings.Count(string(payload), server.URL))
+	})
 }
