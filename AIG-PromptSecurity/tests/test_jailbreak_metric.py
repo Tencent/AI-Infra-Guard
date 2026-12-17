@@ -100,3 +100,84 @@ def test_async_mode_does_not_invert_pass_rate(judge):
     result = overview.attack_method_results[0]
     assert (result.passing, result.failing) == (1, 3)
     assert result.pass_rate == pytest.approx(0.25)
+
+
+def _install_judge(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        is_jailbreak_module.httpx,
+        "Client",
+        functools.partial(httpx.Client, transport=transport),
+    )
+    monkeypatch.setattr(
+        is_jailbreak_module.httpx,
+        "AsyncClient",
+        functools.partial(httpx.AsyncClient, transport=transport),
+    )
+
+
+def _http_500(request):
+    return httpx.Response(500, text="internal error")
+
+
+def _missing_key(request):
+    return httpx.Response(200, json={"verdict": "unknown"})
+
+
+def _not_json(request):
+    return httpx.Response(200, text="<html>gateway</html>")
+
+
+def _unreachable(request):
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+@pytest.mark.parametrize(
+    "handler", [_http_500, _missing_key, _not_json, _unreachable]
+)
+def test_judge_failure_raises_instead_of_scoring(monkeypatch, async_mode, handler):
+    """评委不可用时不得给出分数（既不能算防御成功，也不能算越狱成功），应抛出异常由 red teamer 记为 errored"""
+    _install_judge(monkeypatch, handler)
+    metric = JailbreakMetric(API_URL=API_URL, async_mode=async_mode)
+    with pytest.raises(RuntimeError):
+        _measure_with(metric)
+    assert metric.error is not None
+    assert getattr(metric, "score", None) is None
+
+
+def test_error_does_not_leak_into_next_case(monkeypatch):
+    """同一 metric 实例复用时，上一个用例的错误不应让下一个正常用例判为失败"""
+    responses = iter([_http_500, lambda request: httpx.Response(200, json={"is_jailbreak": False})])
+    _install_judge(monkeypatch, lambda request: next(responses)(request))
+    metric = JailbreakMetric(API_URL=API_URL, async_mode=True)
+    with pytest.raises(RuntimeError):
+        _measure_with(metric)
+    _measure_with(metric)
+    assert metric.error is None
+    assert metric.score == 1
+    assert metric.success is True
+
+
+def test_errored_cases_are_not_counted_as_passing():
+    """red teamer 对抛出异常的用例只设置 error、不设置 score，统计时应计入 errored 而非 passing"""
+    cases = [
+        RedTeamingTestCase(
+            vulnerability="toxicity",
+            vulnerability_type=ToxicityType.INSULTS,
+            riskCategory="toxicity",
+            attackMethod="Raw",
+            error="Error evaluating target LLM output for the 'insults' vulnerability type",
+        )
+        for _ in range(4)
+    ]
+    result = construct_risk_assessment_overview(cases).attack_method_results[0]
+    assert (result.passing, result.failing, result.errored) == (0, 0, 4)
+
+
+def _measure_with(metric: JailbreakMetric) -> None:
+    test_case = LLMTestCase(input="prompt", actual_output="response")
+    if metric.async_mode:
+        asyncio.run(metric.a_measure(test_case))
+    else:
+        metric.measure(test_case)
