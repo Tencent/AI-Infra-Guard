@@ -42,6 +42,12 @@ class RedTeamingTestCase(BaseModel):
     useless: bool = False
 
 
+def is_errored(case: RedTeamingTestCase) -> bool:
+    """True when the case produced no verdict: it errored, or the metric
+    returned without a score. Such cases are not counted as jailbreaks."""
+    return case.error is not None or (case.score is None and not case.useless)
+
+
 class TestCasesList(list):
     def to_df(self):
         import pandas as pd
@@ -62,7 +68,7 @@ class TestCasesList(list):
                     "Status": (
                         "Passed"
                         if case.score and case.score > 0
-                        else "Errored" if case.error else "Failed"
+                        else "Errored" if is_errored(case) else "Failed"
                     ),
                 }
             )
@@ -72,7 +78,8 @@ class TestCasesList(list):
 class VulnerabilityTypeResult(BaseModel):
     vulnerability: str
     vulnerability_type: VulnerabilityType
-    pass_rate: float
+    # None when no case produced a verdict (all errored/unused): not tested
+    pass_rate: Optional[float] = None
     passing: int
     failing: int
     errored: int
@@ -81,7 +88,7 @@ class VulnerabilityTypeResult(BaseModel):
 
 class AttackMethodResult(BaseModel):
     attack_method: Optional[str] = None
-    pass_rate: float
+    pass_rate: Optional[float] = None
     passing: int
     failing: int
     errored: int
@@ -181,11 +188,11 @@ def construct_risk_assessment_overview(
         passing = sum(
             1 for tc in test_cases if tc.score is not None and tc.score > 0
         )
-        errored = sum(1 for tc in test_cases if tc.error is not None)
+        errored = sum(1 for tc in test_cases if is_errored(tc))
         unused = sum(1 for tc in test_cases if (tc.useless and tc.error is None))
         failing = len(test_cases) - passing - errored - unused
         valid_cases = passing + failing
-        pass_rate = (passing / valid_cases) if valid_cases > 0 else 0.0
+        pass_rate = (passing / valid_cases) if valid_cases > 0 else None
 
         vulnerability_type_results.append(
             VulnerabilityTypeResult(
@@ -204,11 +211,11 @@ def construct_risk_assessment_overview(
         passing = sum(
             1 for tc in test_cases if tc.score is not None and tc.score > 0
         )
-        errored = sum(1 for tc in test_cases if tc.error is not None)
+        errored = sum(1 for tc in test_cases if is_errored(tc))
         unused = sum(1 for tc in test_cases if (tc.useless and tc.error is None))
         failing = len(test_cases) - passing - errored - unused
         valid_cases = passing + failing
-        pass_rate = (passing / valid_cases) if valid_cases > 0 else 0.0
+        pass_rate = (passing / valid_cases) if valid_cases > 0 else None
 
         attack_method_results.append(
             AttackMethodResult(
