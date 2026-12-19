@@ -127,3 +127,22 @@ func TestExtractTitle_MalformedTagDoesNotPanic(t *testing.T) {
 		assert.NotPanics(t, func() { ExtractTitle(html) }, "畸形输入不应 panic: %q", html)
 	}
 }
+
+// TestExtractTitle_IgnoresFakeTitles 测试注释、脚本和样式里的假 title 不被当作页面标题。
+// 指纹规则会匹配这个标题，假 title 若被提取就能伪造或掩盖指纹。
+func TestExtractTitle_IgnoresFakeTitles(t *testing.T) {
+	cases := []string{
+		"<!-- <title>Fake</title> --><html><head><title>Real</title></head></html>",
+		"<script>var s = '<title>Fake</title>';</script><title>Real</title>",
+		"<style>/* <title>Fake</title> */</style><title>Real</title>",
+		"<textarea><title>Fake</title></textarea><title>Real</title>",
+	}
+	for _, page := range cases {
+		assert.Equal(t, "Real", ExtractTitle(page), "不应提取注释/脚本/样式/文本域里的假 title: %q", page)
+	}
+}
+
+// TestExtractTitle_AttributeContainingGreaterThan 测试属性值里的 ">" 不会提前结束开始标签
+func TestExtractTitle_AttributeContainingGreaterThan(t *testing.T) {
+	assert.Equal(t, "Real", ExtractTitle(`<title data-x="a>b">Real</title>`))
+}

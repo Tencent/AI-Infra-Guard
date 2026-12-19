@@ -26,23 +26,42 @@ import (
 	"golang.org/x/net/html"
 )
 
-// titleRe matches the first <title> element. (?s) lets the title text span
-// lines, since many pages put it on its own line; the closing tag is matched
-// on its own, so the text is taken from the capture group rather than by
-// searching the match for ">" and "</".
-var titleRe = regexp.MustCompile(`(?is)<\s*title\b[^>]*>(.*?)<\s*/\s*title\s*>`)
-
 // titleSpaceRe matches runs of the whitespace a browser collapses in a title.
 var titleSpaceRe = regexp.MustCompile(`[ \t\n\f\r]+`)
 
-// ExtractTitle from a response
-func ExtractTitle(resp string) (title string) {
-	match := titleRe.FindStringSubmatch(resp)
-	if match == nil {
-		return ""
+// ExtractTitle from a response.
+//
+// The HTML tokenizer is used instead of a regular expression so that a
+// title-looking string inside a comment, a script or a style block is not
+// mistaken for the document title, and so that a ">" inside a quoted
+// attribute value does not end the start tag early. Fingerprint rules match
+// on this title, so a fake title planted in a comment or script would
+// otherwise be enough to spoof or hide a fingerprint.
+func ExtractTitle(resp string) string {
+	tokenizer := html.NewTokenizer(strings.NewReader(resp))
+	for {
+		tokenType := tokenizer.Next()
+		switch tokenType {
+		case html.ErrorToken:
+			return ""
+		case html.StartTagToken:
+			name, _ := tokenizer.TagName()
+			if string(name) != "title" {
+				continue
+			}
+			var text strings.Builder
+			for {
+				tokenType = tokenizer.Next()
+				if tokenType == html.TextToken {
+					// Text returns entity-decoded text, so encoded
+					// whitespace such as "&#10;" is collapsed below too,
+					// matching how a browser builds document.title.
+					text.Write(tokenizer.Text())
+					continue
+				}
+				break
+			}
+			return strings.TrimSpace(titleSpaceRe.ReplaceAllString(text.String(), " "))
+		}
 	}
-	// Decode entities first so encoded whitespace such as "&#10;" is collapsed
-	// too, matching how a browser builds document.title.
-	title = html.UnescapeString(match[1])
-	return strings.TrimSpace(titleSpaceRe.ReplaceAllString(title, " "))
 }
