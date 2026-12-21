@@ -43,6 +43,32 @@ _CHILD_SKIP_TAGS = {
 # dispatcher can map it onto a text-like required argument when safe.
 RAW_BODY_ARG = "_raw_body"
 
+# Nonce-delimited spans injected by BaseAgent around untrusted tool outputs.
+_UNTRUSTED_SPAN_RE = re.compile(
+    r"<<<UNTRUSTED_(?:TOOL_OUTPUT|FILE)_([0-9a-fA-F]+)(?:\s[^>]*)?>>>.*?"
+    r"<<<END_UNTRUSTED_(?:TOOL_OUTPUT|FILE)_\1>>>",
+    re.DOTALL,
+)
+# Plaintext control tags interpreted by this parser or stage validators.
+_CONTROL_TAG_RE = re.compile(
+    r"<(/?(?:function|parameter|tool_call|mcp_function|inter_agent_message|tool_result|empty)(?=[\s=/>])[^>]*)>",
+    re.IGNORECASE,
+)
+
+
+def escape_untrusted_control_tags(text: str) -> str:
+    """Neutralize spoofed plaintext protocol control tags inside untrusted data."""
+    if not text:
+        return text
+    return _CONTROL_TAG_RE.sub(r"&lt;\1>", text)
+
+
+def strip_untrusted_spans(content: str) -> str:
+    """Remove nonce-delimited untrusted tool-output spans before parsing tool calls."""
+    if not content:
+        return content
+    return _UNTRUSTED_SPAN_RE.sub("", content)
+
 
 def sha256(content: str) -> str:
     return hashlib.sha256(content.encode('utf-8')).hexdigest()
@@ -285,14 +311,16 @@ def parse_tool_invocations_all(content: str) -> list[dict[str, Any]]:
     """Return every native tool invocation in model emission order."""
     if not content:
         return []
-    invocations = _parse_tags(content, "function")
+    sanitized = strip_untrusted_spans(content)
+    invocations = _parse_tags(sanitized, "function")
     if not invocations:
-        invocations = _parse_tool_call_blocks(content)
+        invocations = _parse_tool_call_blocks(sanitized)
     return invocations
 
 
 def parse_mcp_invocations(content: str) -> list[dict[str, Any]] | None:
-    invocations = _parse_tags(content, "mcp_function")
+    sanitized = strip_untrusted_spans(content)
+    invocations = _parse_tags(sanitized, "mcp_function")
     return invocations if invocations else None
 
 
