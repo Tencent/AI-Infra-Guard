@@ -599,3 +599,40 @@ func TestListAdvisories_ReturnsAllRulesForProduct(t *testing.T) {
 	assert.Len(t, results, 3)
 	assert.Empty(t, ae.ListAdvisories("otherpkg"))
 }
+
+var externalOnlyEmptyVersionYAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-EXT-ONLY
+  summary: External-only deployment notice
+  severity: LOW
+rule: is_internal=="false"
+references: []
+`)
+
+var mixedInternalVersion20YAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-INT-MIXED-20
+  summary: Internal-only notice bounded by 2.0.0
+  severity: LOW
+rule: is_internal=="true" && version < "2.0.0"
+references: []
+`)
+
+// is_internal=="false" must match external unversioned scans only, and an
+// is_internal=="true" rule bounded by a version must still honour is_internal
+// when the version is missing from the scan result.
+func TestGetAdvisories_EmptyVersion_IsInternalFalseAndMixedRule(t *testing.T) {
+	ae := newEngineFromYAMLs(t, externalOnlyEmptyVersionYAML, mixedInternalVersion20YAML)
+
+	external, err := ae.GetAdvisories("testpkg_empty_int", "", false)
+	require.NoError(t, err)
+	require.Len(t, external, 1, "external unversioned scan matches only is_internal==\"false\"")
+	assert.Equal(t, "CVE-2024-EXT-ONLY", external[0].Info.CVEName)
+
+	internal, err := ae.GetAdvisories("testpkg_empty_int", "", true)
+	require.NoError(t, err)
+	require.Len(t, internal, 1, "internal unversioned scan matches only the bounded is_internal==\"true\" rule")
+	assert.Equal(t, "CVE-2024-INT-MIXED-20", internal[0].Info.CVEName)
+}
