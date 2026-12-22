@@ -77,7 +77,7 @@ func (r *Runner) RunFpReqs(uri string, concurrent int, faviconHash int32) []FpRe
 	wg := sizedwaitgroup.New(concurrent)
 	mux := sync.Mutex{}
 	ret := make([]FpResult, 0)
-	uri = strings.TrimRight(uri, "/")
+	uri = fingerprintBaseURL(uri)
 
 	indexCache, _ := r.hp.Get(uri+"/", nil)
 
@@ -174,6 +174,17 @@ func (r *Runner) RunFpReqs(uri string, concurrent int, faviconHash int32) []FpRe
 	wg.Wait()
 	ret = r.Deduplication(ret)
 	return ret
+}
+
+// fingerprintBaseURL returns the part of a target URL that rule paths are
+// appended to. A query or fragment (e.g. "http://host:3000/#/login" copied from
+// a browser) has to go: "#/login" + "/api/version" stays inside the fragment,
+// so every probe would request the index page.
+func fingerprintBaseURL(uri string) string {
+	if i := strings.IndexAny(uri, "?#"); i >= 0 {
+		uri = uri[:i]
+	}
+	return strings.TrimRight(uri, "/")
 }
 
 // Deduplication 对指纹识别结果进行去重
