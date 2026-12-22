@@ -34,8 +34,37 @@ type Address struct {
 }
 
 type Host struct {
-	Ports   Ports   `xml:"ports"`
-	Address Address `xml:"address"`
+	Ports     Ports     `xml:"ports"`
+	Address   Address   `xml:"-"`
+	Addresses []Address `xml:"address"`
+}
+
+func (h *Host) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type hostAlias Host
+	var raw hostAlias
+	if err := d.DecodeElement(&raw, &start); err != nil {
+		return err
+	}
+	*h = Host(raw)
+	h.Address = selectHostAddress(h.Addresses)
+	return nil
+}
+
+func selectHostAddress(addrs []Address) Address {
+	for _, a := range addrs {
+		if a.AddrType == "ipv4" {
+			return a
+		}
+	}
+	for _, a := range addrs {
+		if a.AddrType == "ipv6" {
+			return a
+		}
+	}
+	if len(addrs) > 0 {
+		return addrs[0]
+	}
+	return Address{}
 }
 
 type Ports struct {
