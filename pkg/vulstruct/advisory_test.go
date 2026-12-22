@@ -199,9 +199,9 @@ func TestGetAdvisories_BoundaryVersionLessThan(t *testing.T) {
 	ae := newEngineFromYAMLs(t, mlflowVulnYAML)
 
 	cases := []struct {
-		version  string
-		wantHit  bool
-		desc     string
+		version string
+		wantHit bool
+		desc    string
 	}{
 		{"1.0.0", true, "well below boundary"},
 		{"2.9.1", true, "one patch below boundary"},
@@ -499,4 +499,140 @@ func TestOpenWebUIRulesFollowGHSARanges(t *testing.T) {
 				"%s/%s: %s is fixed (rule %q)", dir, c.cve, c.firstFixed, ad.Rule)
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Empty version must not bypass is_internal evaluation
+// ---------------------------------------------------------------------------
+
+var internalOnlyEmptyVersionYAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-INT-EMPTY
+  summary: Internal-only deployment notice
+  severity: LOW
+rule: is_internal=="true"
+references: []
+`)
+
+var mixedInternalVersionYAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-INT-MIXED
+  summary: Internal-only notice with a version bound
+  severity: LOW
+rule: is_internal=="true" && version < "5.0.0"
+references: []
+`)
+
+var pureVersionEmptyVersionYAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-VER-ONLY
+  summary: Pure version rule
+  severity: HIGH
+rule: version < "2.0.0"
+references: []
+`)
+
+// A local scan of an unversioned product (Clawdbot Gateway and mcp sse have no
+// version extractor at all) passes version == "". That must not skip the rule:
+// is_internal=="true" notices have to stay hidden on loopback targets, while
+// pure version rules keep matching conservatively as before.
+func TestGetAdvisories_EmptyVersion_EvaluatesIsInternal(t *testing.T) {
+	ae := newEngineFromYAMLs(t, internalOnlyEmptyVersionYAML, mixedInternalVersionYAML, pureVersionEmptyVersionYAML)
+
+	external, err := ae.GetAdvisories("testpkg_empty_int", "", false)
+	require.NoError(t, err)
+	require.Len(t, external, 1, "only the pure version rule may match an external unversioned scan")
+	assert.Equal(t, "CVE-2024-VER-ONLY", external[0].Info.CVEName)
+
+	internal, err := ae.GetAdvisories("testpkg_empty_int", "", true)
+	require.NoError(t, err)
+	assert.Len(t, internal, 3, "internal unversioned scans match every rule")
+}
+
+// Regression test against the shipped rules: Clawdbot Gateway and mcp sse
+// have no version extractor, so version is always "" when they are scanned.
+func TestAdvisoryEngine_EmptyVersion_DeploymentNoticesRespectIsInternal(t *testing.T) {
+	cases := []struct {
+		dir     string
+		product string
+		cve     string
+	}{
+		{"../../data/vuln", "Clawdbot Gateway", "Clawdbot Gateway部署安全提示"},
+		{"../../data/vuln_en", "Clawdbot Gateway", "Clawdbot Gateway Deployment Security Notice"},
+		{"../../data/vuln", "mcp sse", "mcp server security tips"},
+		{"../../data/vuln_en", "mcp sse", "mcp server security tips"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.dir+"/"+tc.product, func(t *testing.T) {
+			ae := NewAdvisoryEngine()
+			require.NoError(t, ae.LoadFromDirectory(tc.dir))
+
+			external, err := ae.GetAdvisories(tc.product, "", false)
+			require.NoError(t, err)
+			for _, ad := range external {
+				assert.NotEqual(t, tc.cve, ad.Info.CVEName,
+					"is_internal==\"true\" notice must not fire on a loopback scan")
+			}
+
+			internal, err := ae.GetAdvisories(tc.product, "", true)
+			require.NoError(t, err)
+			found := false
+			for _, ad := range internal {
+				if ad.Info.CVEName == tc.cve {
+					found = true
+				}
+			}
+			assert.True(t, found, "is_internal==\"true\" notice should still fire on an internal scan")
+		})
+	}
+}
+
+// Knowledge-base listing must keep returning every advisory for a product,
+// including is_internal rules, because no scan target exists there.
+func TestListAdvisories_ReturnsAllRulesForProduct(t *testing.T) {
+	ae := newEngineFromYAMLs(t, internalOnlyEmptyVersionYAML, mixedInternalVersionYAML, pureVersionEmptyVersionYAML)
+
+	results := ae.ListAdvisories("testpkg_empty_int")
+	assert.Len(t, results, 3)
+	assert.Empty(t, ae.ListAdvisories("otherpkg"))
+}
+
+var externalOnlyEmptyVersionYAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-EXT-ONLY
+  summary: External-only deployment notice
+  severity: LOW
+rule: is_internal=="false"
+references: []
+`)
+
+var mixedInternalVersion20YAML = []byte(`
+info:
+  name: testpkg_empty_int
+  cve: CVE-2024-INT-MIXED-20
+  summary: Internal-only notice bounded by 2.0.0
+  severity: LOW
+rule: is_internal=="true" && version < "2.0.0"
+references: []
+`)
+
+// is_internal=="false" must match external unversioned scans only, and an
+// is_internal=="true" rule bounded by a version must still honour is_internal
+// when the version is missing from the scan result.
+func TestGetAdvisories_EmptyVersion_IsInternalFalseAndMixedRule(t *testing.T) {
+	ae := newEngineFromYAMLs(t, externalOnlyEmptyVersionYAML, mixedInternalVersion20YAML)
+
+	external, err := ae.GetAdvisories("testpkg_empty_int", "", false)
+	require.NoError(t, err)
+	require.Len(t, external, 1, "external unversioned scan matches only is_internal==\"false\"")
+	assert.Equal(t, "CVE-2024-EXT-ONLY", external[0].Info.CVEName)
+
+	internal, err := ae.GetAdvisories("testpkg_empty_int", "", true)
+	require.NoError(t, err)
+	require.Len(t, internal, 1, "internal unversioned scan matches only the bounded is_internal==\"true\" rule")
+	assert.Equal(t, "CVE-2024-INT-MIXED-20", internal[0].Info.CVEName)
 }
