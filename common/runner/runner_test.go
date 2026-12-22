@@ -247,6 +247,53 @@ func TestRunner_Callback_Invoked(t *testing.T) {
 	assert.NotEmpty(t, received, "callback should have been called at least once")
 }
 
+// A host whose name starts with "http" is still a host, not a URL.
+func TestRunner_HostNameStartingWithHTTP(t *testing.T) {
+	// The proxy answers for every host, so the test needs no DNS.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxy.Close()
+
+	opts := baseOptions([]string{
+		"http-gateway:8080",
+		"httpbin.test",
+		"gateway:8080",
+		"http://http-gateway:8081",
+	})
+	opts.ProxyURL = proxy.URL
+	var (
+		mu      sync.Mutex
+		scanned []string
+		errs    []error
+	)
+	opts.Callback = func(v interface{}) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch info := v.(type) {
+		case CallbackScanResult:
+			scanned = append(scanned, info.TargetURL)
+		case CallbackErrorInfo:
+			errs = append(errs, info.Error)
+		}
+	}
+
+	r, err := New(opts)
+	require.NoError(t, err)
+	defer r.Close()
+	r.RunEnumeration()
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, errs)
+	assert.ElementsMatch(t, []string{
+		"http://http-gateway:8080",
+		"http://httpbin.test",
+		"http://gateway:8080",
+		"http://http-gateway:8081",
+	}, scanned)
+}
+
 // ---------------------------------------------------------------------------
 // JSON output mode
 // ---------------------------------------------------------------------------
