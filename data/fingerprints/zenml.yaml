@@ -1,0 +1,20 @@
+info:
+  name: zenml
+  author: A.I.G bot
+  severity: info
+  desc: ZenML is an open-source extensible MLOps and LLMOps framework for building portable, production-ready machine learning and AI pipelines.
+  metadata:
+    product: zenml
+    vendor: zenml-io
+http:
+  - method: GET
+    path: '/api/v1/info'
+    matchers:
+      - body="\"deployment_type\"" && body="\"database_type\"" && body="\"version\""
+version:
+  - method: GET
+    path: '/api/v1/info'
+    extractor:
+      part: body
+      group: 1
+      regex: '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+[^"]*)"'
