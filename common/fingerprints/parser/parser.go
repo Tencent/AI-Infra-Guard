@@ -83,6 +83,9 @@ type Config struct {
 type AdvisoryConfig struct {
 	Version    string
 	IsInternal bool
+	// VersionUnknown 表示扫描端没有拿到组件版本（Version == ""）。
+	// 此时版本条件无从判断，按保守语义视为成立；is_internal 等其它字段仍照常求值。
+	VersionUnknown bool
 }
 
 // transfromRule 将规则字符串转换为规则对象

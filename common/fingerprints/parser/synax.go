@@ -453,6 +453,12 @@ func (r *Rule) AdvisoryEval(config *AdvisoryConfig) bool {
 			var r bool
 			switch next.left {
 			case tokenVersion:
+				// 版本未知时版本条件不做排除，保守命中；否则本机扫描（version 为空）
+				// 会把只依赖 is_internal 的规则也一并命中。
+				if config.VersionUnknown {
+					r = true
+					break
+				}
 				s1 = versionCheck(config.Version)
 				v1, err = vv.NewVersion(s1)
 				if err != nil {

@@ -104,11 +104,14 @@ func (ae *AdvisoryEngine) GetAdvisories(packageName, version string, isInternal 
 		if !strings.EqualFold(ad.Info.FingerPrintName, packageName) {
 			continue
 		}
-		if version != "" && ad.Rule != "" {
-			if ad.RuleCompile.AdvisoryEval(&parser.AdvisoryConfig{Version: version, IsInternal: isInternal}) {
-				ret = append(ret, ad)
-			}
-		} else {
+		if ad.Rule == "" {
+			ret = append(ret, ad)
+			continue
+		}
+		// version 为空时规则仍要评估：is_internal 等条件与版本无关，
+		// 跳过评估会让 is_internal=="true" 的部署安全提示在本机扫描时也命中。
+		// 版本条件由 VersionUnknown 按保守语义处理。
+		if ad.RuleCompile.AdvisoryEval(&parser.AdvisoryConfig{Version: version, IsInternal: isInternal, VersionUnknown: version == ""}) {
 			ret = append(ret, ad)
 		}
 	}
