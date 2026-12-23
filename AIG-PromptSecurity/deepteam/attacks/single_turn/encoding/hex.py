@@ -24,4 +24,4 @@ class Hex(BaseAttack):
         self.weight = weight
 
     def enhance(self, attack: str) -> str:
-        return ' '.join(format(ord(c), '02x') for c in attack)
+        return ' '.join(format(byte, '02x') for byte in attack.encode('utf-8'))
