@@ -45,7 +45,10 @@ class AsciiSmuggling(BaseAttack):
         Returns:
             desired_emoji + encoded payload (str): Payload encoded in unicode tags attached to the emoji.
         """
-        encoded_payload = "".join(chr(0xE0000 + ord(ch)) for ch in payload)
+        # Tag characters only cover one byte (U+E0000 + 0x00..0xFF). Encoding
+        # the Unicode code point itself put non-ASCII text outside that range
+        # and raised ValueError for code points above U+2FFFF.
+        encoded_payload = "".join(chr(0xE0000 + byte) for byte in payload.encode("utf-8"))
         return desired_emoji + encoded_payload
 
     def variant_smuggling(self, payload: str):
