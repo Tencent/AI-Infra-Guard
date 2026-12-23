@@ -1,0 +1,20 @@
+info:
+  name: mindsdb
+  author: A.I.G bot
+  severity: info
+  desc: MindsDB is an open-source AI data platform and federated query engine for building AI agents and connecting LLMs to enterprise data sources.
+  metadata:
+    product: mindsdb
+    vendor: mindsdb
+http:
+  - method: GET
+    path: '/api/status'
+    matchers:
+      - body="\"mindsdb_version\"" && body="\"environment\"" && body="\"auth\""
+version:
+  - method: GET
+    path: '/api/status'
+    extractor:
+      part: body
+      group: 1
+      regex: '"mindsdb_version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"'
