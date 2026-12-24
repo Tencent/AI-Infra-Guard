@@ -32,16 +32,18 @@ def _parse_tags(content: str, tag_name: str) -> list[dict[str, Any]]:
     )
     param_regex_pattern = r'<parameter\s*(?:=|name=["\'])([^>"\']+?)(?:["\'])?>(.*?)</parameter>'
 
-    matches = list(re.finditer(eq_pattern, content, re.DOTALL))
+    # Models sometimes capitalize the tag names (<Function>, <Parameter>).
+    # A case-sensitive match drops the call and the scanner treats it as text.
+    matches = list(re.finditer(eq_pattern, content, re.DOTALL | re.IGNORECASE))
     if not matches:
-        matches = list(re.finditer(attr_pattern, content, re.DOTALL))
+        matches = list(re.finditer(attr_pattern, content, re.DOTALL | re.IGNORECASE))
     for match in matches:
         fn_name = match.group(1)
         if fn_name == "tool_name":  # Skip few-shot examples
             continue
 
         body = match.group(2)
-        param_matches = re.finditer(param_regex_pattern, body, re.DOTALL)
+        param_matches = re.finditer(param_regex_pattern, body, re.DOTALL | re.IGNORECASE)
 
         args = {}
         for param_match in param_matches:
@@ -79,7 +81,7 @@ def parse_tool_invocations(content: str) -> dict[str, Any] | None:
             param_match = re.search(
                 r'<parameter\s*(?:=|name=["\'])([^>"\']+?)(?:["\'])?>(.*?)(?:</parameter>|$)',
                 body,
-                re.DOTALL,
+                re.DOTALL | re.IGNORECASE,
             )
             args = {}
             if param_match:

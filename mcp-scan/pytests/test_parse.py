@@ -152,3 +152,32 @@ def test_clean_content_removes_attribute_form_mcp_function():
         "</mcp_function>"
     )
     assert clean_content(content) == ""
+
+
+def test_parse_capitalized_function_and_parameter_tags():
+    content = "<Function=read_file><Parameter=path>/tmp/a.py</Parameter></Function>"
+    assert parse_tool_invocations(content) == {
+        "toolName": "read_file",
+        "args": {"path": "/tmp/a.py"},
+    }
+
+
+def test_parse_capitalized_function_attribute_form():
+    content = (
+        '<Function name="read_file"><parameter name="path">/tmp/a.py</parameter>'
+        "</Function>"
+    )
+    assert parse_tool_invocations(content) == {
+        "toolName": "read_file",
+        "args": {"path": "/tmp/a.py"},
+    }
+
+
+def test_parse_mcp_invocations_capitalized_tags():
+    content = (
+        "<MCP_Function=get_user_role><Parameter=username>admin</Parameter>"
+        "</MCP_Function>"
+    )
+    assert parse_mcp_invocations(content) == [
+        {"toolName": "get_user_role", "args": {"username": "admin"}}
+    ]
