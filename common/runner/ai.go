@@ -21,7 +21,7 @@ package runner
 import (
 	"context"
 	"errors"
-	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Tencent/AI-Infra-Guard/common/utils/chromium"
@@ -172,19 +172,13 @@ func analyzeScreenshot(url, resp, language string, shotData []byte, model screen
 }
 
 func extractTag(text, tag string) string {
-	startText := fmt.Sprintf("<%s>", tag)
-	endText := fmt.Sprintf("</%s>", tag)
-	startIndex := strings.Index(text, startText)
-	if startIndex == -1 {
+	// Models sometimes capitalize the report tags. Matching only the
+	// lowercase spellings drops the field, and an empty severity means
+	// the caller never records the finding.
+	pattern := `(?is)<` + regexp.QuoteMeta(tag) + `>(.*?)</` + regexp.QuoteMeta(tag) + `>`
+	match := regexp.MustCompile(pattern).FindStringSubmatch(text)
+	if len(match) < 2 {
 		return ""
 	}
-	tmp := text[startIndex+len(startText):]
-	if strings.Index(tmp, endText) == -1 {
-		return ""
-	}
-	endIndex := strings.Index(tmp, endText) + startIndex + len(startText)
-	if endIndex == -1 || endIndex <= startIndex {
-		return ""
-	}
-	return strings.TrimSpace(text[startIndex+len(startText) : endIndex])
+	return strings.TrimSpace(match[1])
 }
