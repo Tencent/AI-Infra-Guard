@@ -40,8 +40,11 @@ func DefaultFileUploadConfig() *FileUploadConfig {
 func LoadFileUploadConfigFromEnv() *FileUploadConfig {
 	config := DefaultFileUploadConfig()
 
-	// 从环境变量读取配置
-	if uploadDir := os.Getenv("FILE_UPLOAD_DIR"); uploadDir != "" {
+	// UPLOAD_DIR is the name used by the image, compose files, and docs.
+	// FILE_UPLOAD_DIR is kept so an older override still works.
+	if uploadDir := os.Getenv("UPLOAD_DIR"); uploadDir != "" {
+		config.UploadDir = uploadDir
+	} else if uploadDir := os.Getenv("FILE_UPLOAD_DIR"); uploadDir != "" {
 		config.UploadDir = uploadDir
 	}
 
