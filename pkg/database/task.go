@@ -21,6 +21,7 @@ package database
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/datatypes"
@@ -382,10 +383,11 @@ func (s *TaskStore) SearchUserSessionsSimple(username string, searchParams Simpl
 
 	// 如果有查询关键词，在多个字段中搜索
 	if searchParams.Query != "" {
-		query = query.Where("title LIKE ? OR content LIKE ? OR task_type LIKE ?",
-			"%"+searchParams.Query+"%",
-			"%"+searchParams.Query+"%",
-			"%"+searchParams.Query+"%")
+		// % and _ are wildcards in LIKE, so escape them (and the escape character itself)
+		// to search for the keyword as the user typed it.
+		pattern := "%" + escapeLikePattern(searchParams.Query) + "%"
+		query = query.Where(`title LIKE ? ESCAPE '\' OR content LIKE ? ESCAPE '\' OR task_type LIKE ? ESCAPE '\'`,
+			pattern, pattern, pattern)
 	}
 
 	// 获取总数
@@ -425,6 +427,14 @@ func (s *TaskStore) visibleSessionsQuery(username string) *gorm.DB {
 		username,
 		demoTestUsername,
 	)
+}
+
+// escapeLikePattern escapes the LIKE wildcards % and _ and the backslash escape character.
+func escapeLikePattern(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, "%", `\%`)
+	s = strings.ReplaceAll(s, "_", `\_`)
+	return s
 }
 
 // SimpleSearchParams 简化搜索参数结构
