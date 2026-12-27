@@ -198,8 +198,11 @@ func HandleGetModelDetail(c *gin.Context, mm *ModelManager) {
 		return
 	}
 
-	// 3. 身份校验（只有创建者可以查看）
-	if model.Username != username {
+	// 3. 身份校验。列表接口会把公共模型（username 为空或 public_user，
+	// 包括 db/model.yaml 里的模型和自动创建的 system_default）返回给每个用户，
+	// 详情接口也要允许查看这些模型，否则列表里能看到的模型点开会提示无权限。
+	// 其他用户的私有模型仍然拒绝。
+	if model.Username != username && model.Username != "" && model.Username != "public_user" {
 		log.Errorf("无权限查看模型: trace_id=%s, modelID=%s, username=%s, owner=%s", traceID, modelID, username, model.Username)
 		c.JSON(http.StatusOK, gin.H{
 			"status":  1,
