@@ -244,6 +244,19 @@ func (a *Agent) processMessage(data []byte) error {
 			return err
 		}
 		taskType := task.TaskType
+		var matchedTask TaskInterface
+		a.mutex.Lock()
+		for _, taskFunc := range a.taskFunc {
+			if taskType == taskFunc.GetName() {
+				matchedTask = taskFunc
+				break
+			}
+		}
+		if matchedTask == nil {
+			a.mutex.Unlock()
+			gologger.Warningf("未找到匹配的任务处理器: taskType=%s, sessionId=%s", taskType, task.SessionId)
+			return nil
+		}
 		taskCtx, cancel := context.WithCancel(a.ctx)
 		// 创建任务上下文
 		if task.Timeout > 0 {
@@ -252,68 +265,62 @@ func (a *Agent) processMessage(data []byte) error {
 		// 加入task 上下文
 		taskContext := &TaskContext{
 			Request:   task,
-			Status:    TaskStatusPending,
+			Status:    TaskStatusRunning,
 			Progress:  0,
 			StartTime: time.Now(),
 			Cancel:    cancel,
 		}
 		a.Tasks = append(a.Tasks, taskContext)
-		for _, taskFunc := range a.taskFunc {
-			if taskType == taskFunc.GetName() {
-				gologger.Debugln("执行任务", taskFunc.GetName())
-				taskContext.Status = TaskStatusRunning
-				// 创建回调函数集合
-				callbacks := TaskCallbacks{
-					ResultCallback: func(result map[string]interface{}) {
-						gologger.Debugln("ResultCallback", result)
-						a.SendTaskResult(task.SessionId, result)
-						gologger.Debugln("ResultCallback end")
-					},
-					ToolUseLogCallback: func(actionId, tool, planStepId, actionLog string) {
-						a.SendsToolUsedLog(task.SessionId, actionId, tool, planStepId, actionLog)
-						gologger.Debugln("ToolUseLogCallback", actionId, tool, planStepId, actionLog)
-					},
-					ToolUsedCallback: func(planStepId, statusId, description string, tools []Tool) {
-						a.SendToolUsed(task.SessionId, planStepId, statusId, description, tools)
-						gologger.Debugln("ToolUsedCallback", planStepId, statusId, description, tools)
-					},
-					NewPlanStepCallback: func(stepId, title string) {
-						a.SendNewPlanStep(task.SessionId, stepId, title)
-						gologger.Debugln("NewPlanStepCallback", stepId, title)
-					},
-					StepStatusUpdateCallback: func(planStepId, statusId, agentStatus, brief, description string) {
-						a.SendStepStatusUpdate(task.SessionId, planStepId, statusId, agentStatus, brief, description)
-						gologger.Debugln("StepStatusUpdateCallback", planStepId, statusId, agentStatus, brief, description)
-					},
-					PlanUpdateCallback: func(tasks []SubTask) {
-						a.SendPlanUpdate(task.SessionId, tasks)
-						gologger.Debugln("PlanUpdateCallback", tasks)
-					},
-					ErrorCallback: func(error string) {
-						a.SendError(task.SessionId, error)
-						gologger.Debugln("ErrorCallback", error)
-					},
-				}
-				go func() {
-					err := taskFunc.Execute(taskCtx, task, callbacks)
-					if err != nil {
-						if errors.Is(err, context.Canceled) {
-							gologger.Infof("任务已取消: sessionId=%s", task.SessionId)
-							taskContext.Status = TaskStatusFailed
-							a.removeTask(task.SessionId)
-							return
-						}
-						taskContext.Status = TaskStatusFailed
-						a.SendError(task.SessionId, err.Error())
-						a.removeTask(task.SessionId)
-						return
-					}
-					taskContext.Status = TaskStatusComplete
-					a.removeTask(task.SessionId)
-				}()
-				break
-			}
+		a.mutex.Unlock()
+
+		gologger.Debugln("执行任务", matchedTask.GetName())
+		// 创建回调函数集合
+		callbacks := TaskCallbacks{
+			ResultCallback: func(result map[string]interface{}) {
+				gologger.Debugln("ResultCallback", result)
+				a.SendTaskResult(task.SessionId, result)
+				gologger.Debugln("ResultCallback end")
+			},
+			ToolUseLogCallback: func(actionId, tool, planStepId, actionLog string) {
+				a.SendsToolUsedLog(task.SessionId, actionId, tool, planStepId, actionLog)
+				gologger.Debugln("ToolUseLogCallback", actionId, tool, planStepId, actionLog)
+			},
+			ToolUsedCallback: func(planStepId, statusId, description string, tools []Tool) {
+				a.SendToolUsed(task.SessionId, planStepId, statusId, description, tools)
+				gologger.Debugln("ToolUsedCallback", planStepId, statusId, description, tools)
+			},
+			NewPlanStepCallback: func(stepId, title string) {
+				a.SendNewPlanStep(task.SessionId, stepId, title)
+				gologger.Debugln("NewPlanStepCallback", stepId, title)
+			},
+			StepStatusUpdateCallback: func(planStepId, statusId, agentStatus, brief, description string) {
+				a.SendStepStatusUpdate(task.SessionId, planStepId, statusId, agentStatus, brief, description)
+				gologger.Debugln("StepStatusUpdateCallback", planStepId, statusId, agentStatus, brief, description)
+			},
+			PlanUpdateCallback: func(tasks []SubTask) {
+				a.SendPlanUpdate(task.SessionId, tasks)
+				gologger.Debugln("PlanUpdateCallback", tasks)
+			},
+			ErrorCallback: func(error string) {
+				a.SendError(task.SessionId, error)
+				gologger.Debugln("ErrorCallback", error)
+			},
 		}
+		go func() {
+			defer cancel()
+			err := matchedTask.Execute(taskCtx, task, callbacks)
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					gologger.Infof("任务已取消: sessionId=%s", task.SessionId)
+					a.finishTask(taskContext, TaskStatusFailed)
+					return
+				}
+				a.SendError(task.SessionId, err.Error())
+				a.finishTask(taskContext, TaskStatusFailed)
+				return
+			}
+			a.finishTask(taskContext, TaskStatusComplete)
+		}()
 	case ServerMsgTypeTerminate:
 		var terminateReq TerminateTaskRequest
 		if err := json.Unmarshal(baseMsg.Content, &terminateReq); err != nil {
@@ -393,15 +400,22 @@ func (a *Agent) cancelTask(sessionId string) bool {
 	return false
 }
 
-func (a *Agent) removeTask(sessionId string) {
+func (a *Agent) finishTask(target *TaskContext, status string) {
+	if target.Cancel != nil {
+		target.Cancel()
+	}
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 
+	target.Status = status
 	for idx, task := range a.Tasks {
-		if task.Request.SessionId != sessionId {
+		if task != target {
 			continue
 		}
-		a.Tasks = append(a.Tasks[:idx], a.Tasks[idx+1:]...)
+		last := len(a.Tasks) - 1
+		copy(a.Tasks[idx:], a.Tasks[idx+1:])
+		a.Tasks[last] = nil
+		a.Tasks = a.Tasks[:last]
 		return
 	}
 }
