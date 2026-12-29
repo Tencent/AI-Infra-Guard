@@ -18,9 +18,14 @@
 
 import asyncio
 import time
+from typing import List
 
 import openai
-from typing import List
+
+from agent_scan.core.agent_adapter.network_policy import (
+    OutboundNetworkPolicy,
+    get_default_outbound_policy,
+)
 from agent_scan.utils.config import get_env
 from agent_scan.utils.logging import logger
 from agent_scan.utils.tool_format_fix import normalize_tool_calls
@@ -39,11 +44,26 @@ def format_llm_error_message(language: str, zh_message: str, en_message: str) ->
 
 
 class LLM:
-    def __init__(self, model, api_key, base_url, stream_timeout: float = 300):
+    def __init__(
+            self,
+            model,
+            api_key,
+            base_url,
+            stream_timeout: float = 300,
+            outbound_policy: OutboundNetworkPolicy | None = None,
+    ):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=60)
+        self.outbound_policy = outbound_policy or get_default_outbound_policy()
+        self.outbound_policy.validate_url(self.base_url, ("http", "https"))
+        self.http_client = self.outbound_policy.http_client(timeout=60)
+        self.client = openai.OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=60,
+            http_client=self.http_client,
+        )
         self.stream_timeout = stream_timeout
 
     async def chat_async(self, message: List[dict], language: str = "zh") -> str:

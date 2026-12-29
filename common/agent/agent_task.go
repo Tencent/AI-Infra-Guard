@@ -86,6 +86,10 @@ func (m *AgentTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	if params.EvalModel.BaseUrl == "" {
 		return errors.New("eval_model.base_url is required")
 	}
+	controlPlane := strings.TrimSpace(m.Server)
+	if controlPlane == "" {
+		return errors.New("agent scan requires a trusted AIG control-plane address")
+	}
 
 	// Set default max_concurrent
 	if params.EvalModel.MaxConcurrent == 0 {
@@ -120,6 +124,7 @@ func (m *AgentTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	argv = append(argv, "--agent_provider", tmpFile.Name())
 	argv = append(argv, "--language", language)
 	argv = append(argv, "--aig-mode")
+	argv = appendAgentScanSecurityOptions(argv, controlPlane)
 	argv = appendAgentScanOptions(argv, request.Content, params.Skills)
 
 	// Define task titles
@@ -156,6 +161,13 @@ func (m *AgentTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 		ParseStdoutLine(m.Server, agentScanDir, tasks, line, callbacks, &config, false)
 	})
 	return err
+}
+
+func appendAgentScanSecurityOptions(argv []string, controlPlane string) []string {
+	if controlPlane = strings.TrimSpace(controlPlane); controlPlane != "" {
+		argv = append(argv, "--aig-control-plane="+controlPlane)
+	}
+	return argv
 }
 
 func appendAgentScanOptions(argv []string, prompt string, skills []string) []string {
