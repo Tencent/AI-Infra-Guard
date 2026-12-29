@@ -66,6 +66,8 @@ DEFAULT_BASE_URL=https://openrouter.ai/api/v1
 
 # Optional reasoning effort (for example, high); supported values depend on the model and provider. Unset or blank values omit the API parameter.
 REASONING_EFFORT=
+# Optional thinking mode toggle (true/false); sent via extra_body.enable_thinking for OpenAI-compatible endpoints (e.g. Hunyuan/Qwen). Unset or blank omits the parameter.
+ENABLE_THINKING=
 ```
 
 ### 4. Run a Scan

@@ -149,6 +149,7 @@ Key environment variables:
 | `LLM_BASE_URL` / `OPENAI_BASE_URL` | Default base URL | `https://openrouter.ai/api/v1` |
 | `DEFAULT_MODEL_CONTEXT_WINDOW` | Main model context window | `128000` |
 | `REASONING_EFFORT` | Optional reasoning effort (for example, `high`); supported values depend on the model and provider. Unset or blank values omit the API parameter. | Unset |
+| `ENABLE_THINKING` | Optional thinking mode toggle (`true`/`false`); sent via `extra_body.enable_thinking` for OpenAI-compatible endpoints (e.g. Hunyuan, Qwen). Unset or blank values omit the parameter. | Unset |
 | `LOG_LEVEL` | Log level | `INFO` |
 | `SKILL_SCAN_SEMANTIC_SLICE` | Opt-in isolated slice audit for pure semantic files (`1`/`true` to enable; adds up to `SKILL_SCAN_MAX_SEMANTIC_CHUNKS` stateless LLM calls per scan) | `0` |
 | `SKILL_SCAN_MAX_SEMANTIC_CHUNKS` | Maximum number of isolated semantic slices audited per scan when enabled | `24` |

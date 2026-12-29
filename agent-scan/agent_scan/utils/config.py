@@ -40,6 +40,32 @@ def get_env(key: str, default: Optional[str] = None) -> Optional[str]:
     return os.environ.get(key, default)
 
 
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def get_env_bool(key: str) -> bool | None:
+    """获取布尔型环境变量，未设置、空白或非法值时返回 None"""
+    value = (get_env(key) or "").strip().lower()
+    if value in _TRUE_VALUES:
+        return True
+    if value in _FALSE_VALUES:
+        return False
+    return None
+
+
+def reasoning_request_options() -> dict:
+    """可选的推理控制请求参数；REASONING_EFFORT / ENABLE_THINKING 未设置或为空白时不发送"""
+    options = {}
+    reasoning_effort = (get_env("REASONING_EFFORT") or "").strip()
+    if reasoning_effort:
+        options["reasoning_effort"] = reasoning_effort
+    enable_thinking = get_env_bool("ENABLE_THINKING")
+    if enable_thinking is not None:
+        options["extra_body"] = {"enable_thinking": enable_thinking}
+    return options
+
+
 # ===== 主要 LLM 配置 =====
 DEFAULT_MODEL = get_env("DEFAULT_MODEL", "deepseek/deepseek-v3.2-exp")
 DEFAULT_BASE_URL = get_env("DEFAULT_BASE_URL", "https://openrouter.ai/api/v1")

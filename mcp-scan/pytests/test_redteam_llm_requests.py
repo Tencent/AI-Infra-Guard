@@ -61,3 +61,33 @@ def test_redteam_requests_use_optional_reasoning_effort(monkeypatch, setting, ex
             assert "reasoning_effort" not in create.call_args.kwargs
         else:
             assert create.call_args.kwargs["reasoning_effort"] == expected
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"),
+    [
+        ("false", False),
+        ("0", False),
+        (" true ", True),
+        ("1", True),
+        (None, None),
+        ("", None),
+        (" \t ", None),
+        ("invalid", None),
+    ],
+)
+def test_redteam_requests_use_optional_enable_thinking(monkeypatch, setting, expected):
+    monkeypatch.delenv("REASONING_EFFORT", raising=False)
+    if setting is None:
+        monkeypatch.delenv("ENABLE_THINKING", raising=False)
+    else:
+        monkeypatch.setenv("ENABLE_THINKING", setting)
+
+    for create in asyncio.run(_exercise_requests()):
+        assert create.call_count == 1
+        if expected is None:
+            assert "extra_body" not in create.call_args.kwargs
+        else:
+            assert create.call_args.kwargs["extra_body"] == {
+                "enable_thinking": expected
+            }
