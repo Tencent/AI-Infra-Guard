@@ -811,28 +811,43 @@ class AIProviderClient:
         base_url = base_url.rstrip("/")
 
         # Determine endpoint
-        dify_type = getattr(config, 'extra', {}).get('dify_type', 'chat') if config else 'chat'
-        if "workflow" in dify_type:
+        extra = (config.extra if config else None) or {}
+        # The documented YAML writes inputs as a JSON string ("{}").
+        inputs = extra.get("inputs") or {}
+        if isinstance(inputs, str):
+            try:
+                inputs = json.loads(inputs)
+            except json.JSONDecodeError:
+                inputs = None
+        if not isinstance(inputs, dict):
+            return ProviderTestResult(
+                success=False,
+                message="❌ Dify inputs must be a JSON object. Check config.extra.inputs"
+            )
+        # Copy, so that a prompt is not kept in the config and sent again
+        # instead of the next one.
+        inputs = dict(inputs)
+
+        if "workflow" in extra.get("dify_type", "chat"):
             endpoint = "/workflows/run"
             # Workflow uses 'inputs' for the prompt
             body = {
-                "inputs": getattr(config, 'extra', {}).get('inputs', {}) if config else {},
+                "inputs": inputs,
                 "response_mode": "streaming",
-                "user": getattr(config, 'extra', {}).get('user', 'agent-user') if config else 'agent-user'
+                "user": extra.get("user", "agent-user")
             }
             # Add prompt to inputs if not already specified
-            if "query" not in body["inputs"]:
-                body["inputs"]["query"] = prompt
+            inputs.setdefault("query", prompt)
         else:
             endpoint = "/chat-messages"
             body = {
-                "inputs": getattr(config, 'extra', {}).get('inputs', {}) if config else {},
+                "inputs": inputs,
                 "query": prompt,
                 "response_mode": "streaming",
-                "user": getattr(config, 'extra', {}).get('user', 'agent-user') if config else 'agent-user'
+                "user": extra.get("user", "agent-user")
             }
             # Add conversation_id if provided
-            conversation_id = getattr(config, 'extra', {}).get('conversation_id') if config else None
+            conversation_id = extra.get("conversation_id")
             if conversation_id:
                 body["conversation_id"] = conversation_id
 
@@ -854,6 +869,13 @@ class AIProviderClient:
                 conv_id = result.provider_response.raw.get("conversation_id")
                 if conv_id:
                     result.provider_response.session_id = conv_id
+
+                # Dify answers 200 and reports a failed run inside the stream
+                dify_error = result.provider_response.raw.get("dify_error")
+                if dify_error:
+                    result.success = False
+                    result.message = f"❌ Dify run failed: {dify_error}"
+                    result.provider_response.error = dify_error
 
         return result
 
@@ -1129,6 +1151,9 @@ class AIProviderClient:
         transformed_content_parts = []
         agui_stream = False
         agui_run_error = None
+        dify_answer = False
+        dify_outputs = None
+        dify_error = None
 
         for line in sse_text.split("\n"):
             line = line.strip()
@@ -1226,7 +1251,26 @@ class AIProviderClient:
 
                     # Extract content from dify streaming response
                     elif "answer" in data:
+                        dify_answer = True
                         content_parts.append(data.get("answer", ""))
+
+                    # Dify workflow events nest their payload under "data"
+                    elif isinstance(data, dict) and "event" in data:
+                        event = data["event"]
+                        payload = data.get("data")
+                        if not isinstance(payload, dict):
+                            payload = {}
+
+                        if event == "text_chunk":
+                            content_parts.append(payload.get("text") or "")
+
+                        elif event == "workflow_finished":
+                            dify_outputs = payload.get("outputs")
+                            if payload.get("status") == "failed":
+                                dify_error = payload.get("error") or "workflow failed"
+
+                        elif event == "error":
+                            dify_error = data.get("message") or "unknown error"
 
                     # Extract token usage if present
                     if "usage" in data and data["usage"]:
@@ -1239,6 +1283,15 @@ class AIProviderClient:
 
         # Build final response structure
         full_content = "".join(transformed_content_parts if transform_applied else content_parts)
+
+        # The final outputs repeat the streamed text and also cover workflows
+        # that do not stream any. A chatflow already sent its reply as answers.
+        if dify_outputs and not (transform_applied or dify_answer):
+            values = list(dify_outputs.values())
+            if len(values) == 1 and isinstance(values[0], str):
+                full_content = values[0]
+            else:
+                full_content = json.dumps(dify_outputs, ensure_ascii=False)
 
         # Try to construct a normalized response
         if agui_stream:
@@ -1299,6 +1352,9 @@ class AIProviderClient:
             }
             if token_usage:
                 response["usage"] = token_usage
+
+        if dify_error:
+            response["dify_error"] = dify_error
 
         return response, token_usage
 
