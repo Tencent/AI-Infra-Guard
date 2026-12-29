@@ -18,7 +18,7 @@
 
 import inspect
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from functools import wraps
 from inspect import signature
 from pathlib import Path
@@ -64,6 +64,16 @@ def register_tool(
     func: Callable[..., Any] | None = None, *, sandbox_execution: bool = True
 ) -> Callable[..., Any]:
     def decorator(f: Callable[..., Any]) -> Callable[..., Any]:
+        normalized_name = f.__name__.casefold()
+        duplicate_name = next(
+            (name for name in _tools_by_name if name.casefold() == normalized_name), None
+        )
+        if duplicate_name is not None and _tools_by_name[duplicate_name] is not f:
+            raise ValueError(
+                f"Tool name '{f.__name__}' conflicts with already registered tool "
+                f"'{duplicate_name}'"
+            )
+
         func_dict = {
             "name": f.__name__,
             "function": f,
@@ -148,15 +158,13 @@ def should_execute_in_sandbox(tool_name: str) -> bool:
     return True
 
 
-def get_tools_prompt(tool_list: list = []) -> str:
-    selected_tools = []
-    if len(tool_list) != 0:
-        for tool in tools:
-            name = tool.get("name")
-            if name in tool_list:
-                selected_tools.append(tool)
-    else:
-        selected_tools = tools
+def get_tools_prompt(tool_list: Collection[str]) -> str:
+    """返回显式授权工具的描述。
+
+    空集合表示不授权任何工具，不得退化为“全部工具”。
+    """
+    allowed_names = set(tool_list)
+    selected_tools = [tool for tool in tools if tool.get("name") in allowed_names]
 
     tools_by_module: dict[str, list[dict[str, Any]]] = {}
 

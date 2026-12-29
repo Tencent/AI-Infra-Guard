@@ -29,8 +29,8 @@ async def test_tool_execution_errors_are_returned(isolated_registry, kind, error
         return async_tool()
 
     callback = {"sync": sync_tool, "async": async_tool, "wrapper": wrapper}[kind]
-    registry.register_tool(callback)
-    result = await ToolDispatcher().call_tool(callback.__name__, {})
+    registry._tools_by_name["think"] = callback
+    result = await ToolDispatcher().call_tool("think", {})
     assert result.startswith("Error:")
     assert "deliberate tool failure" in result
 
@@ -45,8 +45,8 @@ async def test_successful_tool_result_is_preserved(isolated_registry, is_async):
         return sync_tool()
 
     callback = async_tool if is_async else sync_tool
-    registry.register_tool(callback)
-    result = await ToolDispatcher().call_tool(callback.__name__, {})
+    registry._tools_by_name["think"] = callback
+    result = await ToolDispatcher().call_tool("think", {})
     assert result == "<success>True</success>\n<output>completed</output>\n"
 
 
@@ -55,6 +55,6 @@ async def test_tool_cancellation_still_propagates(isolated_registry):
     async def cancelled_tool():
         raise asyncio.CancelledError("stop scan")
 
-    registry.register_tool(cancelled_tool)
+    registry._tools_by_name["think"] = cancelled_tool
     with pytest.raises(asyncio.CancelledError, match="stop scan"):
-        await ToolDispatcher().call_tool("cancelled_tool", {})
+        await ToolDispatcher().call_tool("think", {})
