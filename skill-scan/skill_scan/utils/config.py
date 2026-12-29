@@ -53,6 +53,30 @@ def get_env_int(key: str, default: int) -> int:
         return default
 
 
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def get_env_bool(key: str) -> bool | None:
+    value = (get_env(key) or "").strip().lower()
+    if value in _TRUE_VALUES:
+        return True
+    if value in _FALSE_VALUES:
+        return False
+    return None
+
+
+def reasoning_request_options() -> dict:
+    options: dict = {}
+    reasoning_effort = (get_env("REASONING_EFFORT") or "").strip()
+    if reasoning_effort:
+        options["reasoning_effort"] = reasoning_effort
+    enable_thinking = get_env_bool("ENABLE_THINKING")
+    if enable_thinking is not None:
+        options["extra_body"] = {"enable_thinking": enable_thinking}
+    return options
+
+
 # ===== Primary LLM configuration =====
 DEFAULT_MODEL = get_env("DEFAULT_MODEL", "deepseek-v4-flash")
 DEFAULT_BASE_URL = get_env("DEFAULT_BASE_URL", "https://openrouter.ai/api/v1")
