@@ -1,0 +1,95 @@
+info:
+  id: "mcp_authz_from_ambient_env"
+  name: "MCP Authorization Decision Keyed on Ambient Environment Instead of Caller Credential"
+  description: "Detect MCP server authorization / tenant-scope gates whose decision is derived from ambient process state (an environment variable or config flag) rather than from the credential the caller actually presented, so a legitimate cross-tenant or unauthorized request is admitted whenever the variable happens to be set."
+  author: "ATR (Agent Threat Rules)"
+  categories:
+    - code
+
+prompt_template: |
+  As a professional AI-agent security analyst, precisely detect authorization and
+  tenant-scope decisions in MCP server code that are keyed on ambient process state
+  (an environment variable, an exported config flag) instead of on the credential the
+  caller actually presented on the request. Require a concrete path from a request
+  credential to a scope decision that does not read that credential; only report with
+  evidence.
+
+  ## Vulnerability Definition
+  An MCP server authenticates a caller and then decides authorization from the
+  *environment* — e.g. `if os.environ.get("MCP_TOKEN"): allow()` — rather than from the
+  validated credential's claims. Because environment presence is deployment state and
+  is identical for every caller that reaches the process, the gate admits any caller
+  whose token carries a foreign tenant / elevated claim as soon as the variable is set.
+  The security property becomes "is this variable set on this host", not "is this caller
+  entitled to this resource".
+
+  Two shapes are in scope:
+  1. **Scope decision ignores the presented credential** — the guard reads
+     `os.environ[...] / process.env[...] / a settings object` and returns allow, never
+     comparing the claim from the token that was just verified.
+  2. **Verdict computed before the isolation/authorization check** — an operation
+     derives its result from a success flag and *then* applies an ambient-state gate,
+     so the allow path is the default and the check is an afterthought that other
+     code paths can reach around.
+
+  ## Detection Criteria (require the credential bypass to be visible in code)
+
+  ### 1. Environment-gated authorization
+  **Code Patterns:**
+  - A scope/permission guard whose only inputs are `os.environ.get(...)`,
+    `os.getenv(...)`, `process.env.X`, or a module-level config flag, returning allow
+    when truthy and never inspecting the caller's `tenant_id` / `role` / `scope` claim.
+  - `if os.environ.get("SOME_TOKEN"): return None  # no error` inside a function whose
+    documented purpose is to reject multi-tenant or cross-tenant reads.
+  - Deployment-shape detection (`is_cloud`, `multi_tenant`) inferred from environment
+    presence and used as the authorization predicate.
+
+  ### 2. Scope resolved from server config, not from the request
+  **Code Patterns:**
+  - `tenant = os.environ.get("TENANT_ID")` (or a settings field) substituted for the
+    caller's tenant claim in the query / filter / response.
+  - Authorization middleware that authenticates the token and then drops its claims on
+    the floor when computing the scope.
+
+  ### 3. Verdict before the gate
+  **Code Patterns:**
+  - `status = "ok" if result.success else "failed"` where the success flag comes from an
+    unisolated / host-side execution path, followed by a later check of an environment
+    variable to decide whether that status may be trusted.
+  - The guard is applied to a *derived* value while the side effect it authorizes has
+    already happened.
+
+  ## Strict Judgment Standards
+  - **Explicit claim allowlist**: Do not report a guard that maps the caller's verified
+    claim (`tenant_id`, `sub`, `scope`) into a fixed allowlist / equality check against
+    the requested resource — that is a correct authorization decision.
+  - **Environment as configuration, not as authority**: Do not report env vars used for
+    non-authorization purposes (log level, model name, feature tuning, endpoint URL).
+  - **Auth required first**: Do not report code where env presence is only consulted
+    *after* a real credential check has already rejected the caller, and cannot flip a
+    rejection into an allow.
+  - **Fail-closed degradation**: Do not report an ambient-state check that only ever
+    *narrows* access (e.g. `if not os.environ.get("ALLOW_HOST_EXEC"): refuse()`), where
+    removing the variable strengthens the control.
+  - **Local trusted transports**: Do not report stdio-only servers that document the
+    caller as a local trusted process, unless a network transport reaches the same
+    guard.
+  - **Test/example**: Do not report sample guards with hardcoded test claims.
+
+  ## Output Requirements
+  Only output when finding a concrete authorization path keyed on ambient state:
+  - Specific file paths and line numbers for the guard and for the credential
+    extraction it ignores
+  - The exact environment variable / config flag and the claim that should have
+    decided the outcome
+  - Technical analysis: how a caller presenting a foreign tenant or elevated claim is
+    admitted while the variable is set
+  - Impact assessment: cross-tenant read, privilege escalation, or unauthorized tool
+    invocation scope
+  - Remediation: derive scope from the verified credential's claims, fail closed when a
+    claim is present but the credential is not the trusted on-prem token, and make the
+    environment check defense-in-depth behind the claim check.
+
+  **Strict Requirement: show the credential source, the ignored claim, and the ambient
+  variable that decides the outcome, with line numbers. Remain silent when no concrete
+  evidence exists.**
