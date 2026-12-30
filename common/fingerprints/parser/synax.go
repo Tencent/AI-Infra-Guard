@@ -453,6 +453,13 @@ func (r *Rule) AdvisoryEval(config *AdvisoryConfig) bool {
 			var r bool
 			switch next.left {
 			case tokenVersion:
+				if config.VersionUnknown {
+					// 版本未提取到：version 比较结果未知，保守地按成立处理，
+					// 避免 `is_internal=="true" && version < "5.0.0"` 这类
+					// 规则绕过 is_internal 检查，同时保留空版本返回全部纯
+					// 版本规则的既有行为。
+					return true
+				}
 				s1 = versionCheck(config.Version)
 				v1, err = vv.NewVersion(s1)
 				if err != nil {

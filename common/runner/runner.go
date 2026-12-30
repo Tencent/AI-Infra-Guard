@@ -667,11 +667,7 @@ func (r *Runner) GetFpAndVulList() []FpInfos {
 
 	fps := make([]FpInfos, 0)
 	for _, fp := range fingerprints {
-		ads, err := r.advEngine.GetAdvisories(fp.Info.Name, "", false)
-		if err != nil {
-			gologger.WithError(err).Errorln("获取漏洞列表失败", fp)
-			continue
-		}
+		ads := r.advEngine.ListAdvisories(fp.Info.Name)
 		fps = append(fps, FpInfos{
 			FpName: fp.Info.Name,
 			Vuls:   ads,

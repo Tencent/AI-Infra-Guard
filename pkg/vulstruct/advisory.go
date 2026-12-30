@@ -104,8 +104,13 @@ func (ae *AdvisoryEngine) GetAdvisories(packageName, version string, isInternal 
 		if !strings.EqualFold(ad.Info.FingerPrintName, packageName) {
 			continue
 		}
-		if version != "" && ad.Rule != "" {
-			if ad.RuleCompile.AdvisoryEval(&parser.AdvisoryConfig{Version: version, IsInternal: isInternal}) {
+		if ad.Rule != "" && ad.RuleCompile != nil {
+			cfg := &parser.AdvisoryConfig{
+				Version:        version,
+				IsInternal:     isInternal,
+				VersionUnknown: version == "",
+			}
+			if ad.RuleCompile.AdvisoryEval(cfg) {
 				ret = append(ret, ad)
 			}
 		} else {
@@ -113,6 +118,19 @@ func (ae *AdvisoryEngine) GetAdvisories(packageName, version string, isInternal 
 		}
 	}
 	return ret, nil
+}
+
+// ListAdvisories 返回指定产品的全部漏洞建议，不评估规则。
+// 用于知识库列表展示（如 GetFpAndVulList）：此时没有扫描目标，无法确定
+// version / is_internal，因此不能按扫描规则过滤。
+func (ae *AdvisoryEngine) ListAdvisories(packageName string) []VersionVul {
+	ret := make([]VersionVul, 0)
+	for _, ad := range ae.ads {
+		if strings.EqualFold(ad.Info.FingerPrintName, packageName) {
+			ret = append(ret, ad)
+		}
+	}
+	return ret
 }
 
 // GetCount 获取当前加载的漏洞建议总数
