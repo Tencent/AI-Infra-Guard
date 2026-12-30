@@ -743,6 +743,7 @@ class AIProviderClient:
         body = self._render_prompt_body(config.body, prompt)
         message = json.dumps(body, ensure_ascii=False) if isinstance(body, (dict, list)) else str(body)
         max_messages, max_response_bytes = self._get_ws_limits(config)
+        start_time = time.time()
 
         try:
             url = self._get_provider_url(config)
@@ -756,8 +757,6 @@ class AIProviderClient:
                 message=f"🔌 WebSocket connection failed: {str(exc)}",
                 provider_response=ProviderResponseInfo(error=str(exc), metadata={"url": config.url}),
             )
-
-        start_time = time.time()
 
         try:
             connect_options = {

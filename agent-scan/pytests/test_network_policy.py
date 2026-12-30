@@ -495,6 +495,52 @@ def test_websocket_uses_pinned_socket_and_disables_supported_proxy(monkeypatch):
     assert captured["peer"] == ("127.0.0.1", port)
 
 
+def test_websocket_elapsed_time_includes_pinned_socket_setup(monkeypatch):
+    class Clock:
+        current = 100.0
+
+        def time(self):
+            return self.current
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def send(self, _message):
+            return None
+
+        def recv(self, timeout=None):
+            return '{"content":"ready","done":true}'
+
+    clock = Clock()
+    policy = OutboundNetworkPolicy()
+
+    def fake_open_pinned_socket(_host, _port, _timeout):
+        clock.current += 2.0
+        return object()
+
+    def fake_connect(_url, *, sock, **_kwargs):
+        assert sock is not None
+        clock.current += 1.0
+        return FakeConnection()
+
+    monkeypatch.setattr(adapter, "time", clock)
+    monkeypatch.setattr(policy, "open_pinned_socket", fake_open_pinned_socket)
+    monkeypatch.setattr(adapter, "websocket_connect", fake_connect)
+
+    result = AIProviderClient(timeout=5, outbound_policy=policy).call_provider(
+        _provider("ws://provider.invalid/chat", provider_id="websocket"),
+        "hello",
+    )
+
+    assert result.success
+    assert result.provider_response.metadata["elapsed_time"] == "3.00s"
+    assert "Time: 3.00s" in result.message
+
+
 def test_websocket_control_plane_is_blocked_before_connect(monkeypatch):
     with _tcp_listener() as (port, accepted):
         called = []
