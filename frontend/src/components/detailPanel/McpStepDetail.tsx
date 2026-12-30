@@ -62,6 +62,7 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
 
   // This component is shared by SKILL and MCP scans; title/description switch dynamically based on taskType
   const isSkillScan = taskType === 'Skill-Scan';
+  const isIncomplete = !isSkillScan && (step ? step.mcpResult : mcpResult)?.scanNote === 'possibly-incomplete';
   const scanResultText = isSkillScan ? t('mcp.scanResultSkill') : t('mcp.scanResult');
   const titleText = isSkillScan ? t('mcp.titleSkill') : t('mcp.title');
   const noRisksDescriptionText = isSkillScan ? t('mcp.noRisksDescriptionSkill') : t('mcp.noRisksDescription');
@@ -274,6 +275,28 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
     </Card>
   );
 
+  const incompleteNotice = (
+    <div role="status" className="col-span-2 lg:col-span-3 flex items-start gap-2 rounded-lg bg-amber-50 p-4 text-amber-900">
+      <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+      <div>
+        <p className="font-medium">{t('mcp.incompleteReport')}</p>
+        <p className="text-sm">{t('mcp.incompleteReportDescription')}</p>
+      </div>
+    </div>
+  );
+
+  const renderEmptyFindings = (padding: string) => isIncomplete ? (
+    <p className={`text-center text-sm text-gray-600 ${padding}`}>{t('mcp.noParsedFindings')}</p>
+  ) : (
+    <div className={`text-center text-gray-500 flex flex-col items-center justify-center ${padding}`}>
+      <div className="bg-green-50 p-4 rounded-full mb-4">
+        <ShieldCheck className="w-12 h-12 text-green-500" />
+      </div>
+      <h3 className="text-lg font-medium text-gray-900 mb-1">{t('mcp.noRisksFound')}</h3>
+      <p className="text-sm text-gray-500">{noRisksDescriptionText}</p>
+    </div>
+  );
+
   // If only mcpResult is present, show the scan results
   if (mcpResult && !step) {
     return (
@@ -389,33 +412,37 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
             <div className={`grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 lg:gap-4 mb-0 mt-6 pb-4 ${
               isFullscreen ? 'px-10 py-2' : 'px-2 sm:px-4'
             }`}>
-              <div className='bg-white p-4 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
-                <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
-                  (mcpResult.score || 0) < 60 ? 'text-red-600' : 
-                  (mcpResult.score || 0) <= 80 ? 'text-yellow-600' : 'text-green-600'
-                }`}>
-                  {(mcpResult.score || 0) < 60 ? t('mcp.low') : 
-                   (mcpResult.score || 0) <= 80 ? t('mcp.medium') : t('mcp.high')}
-                </div>
-                <div className='text-sm text-gray-500 truncate'>{t('mcp.securityLevel')}</div>
-              </div>
-              <div className='bg-white p-2 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
-                <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
-                  (mcpResult.score || 0) < 60 ? 'text-red-600' : 
-                  (mcpResult.score || 0) <= 80 ? 'text-yellow-600' : 'text-green-600'
-                }`}>
-                  {mcpResult.score || 0}
-                </div>
-                <div className='text-sm text-gray-500 truncate'>{t('mcp.score')}</div>
-              </div>
-              <div className='bg-white p-2 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
-                <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
-                  (mcpResult.results?.length || 0) === 0 ? 'text-green-600' : 'text-red-600'
-                }`}>
-                  {mcpResult.results?.length || 0}
-                </div>
-                <div className='text-sm text-gray-500 truncate'>{t('mcp.vulnerabilityCount')}</div>
-              </div>
+              {isIncomplete ? incompleteNotice : (
+                <>
+                  <div className='bg-white p-4 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
+                    <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
+                      (mcpResult.score || 0) < 60 ? 'text-red-600' :
+                      (mcpResult.score || 0) <= 80 ? 'text-yellow-600' : 'text-green-600'
+                    }`}>
+                      {(mcpResult.score || 0) < 60 ? t('mcp.low') :
+                       (mcpResult.score || 0) <= 80 ? t('mcp.medium') : t('mcp.high')}
+                    </div>
+                    <div className='text-sm text-gray-500 truncate'>{t('mcp.securityLevel')}</div>
+                  </div>
+                  <div className='bg-white p-2 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
+                    <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
+                      (mcpResult.score || 0) < 60 ? 'text-red-600' :
+                      (mcpResult.score || 0) <= 80 ? 'text-yellow-600' : 'text-green-600'
+                    }`}>
+                      {mcpResult.score || 0}
+                    </div>
+                    <div className='text-sm text-gray-500 truncate'>{t('mcp.score')}</div>
+                  </div>
+                  <div className='bg-white p-2 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
+                    <div className={`text-lg sm:text-xl md:text-2xl font-bold mb-1 sm:mb-2 truncate ${
+                      (mcpResult.results?.length || 0) === 0 ? 'text-green-600' : 'text-red-600'
+                    }`}>
+                      {mcpResult.results?.length || 0}
+                    </div>
+                    <div className='text-sm text-gray-500 truncate'>{t('mcp.vulnerabilityCount')}</div>
+                  </div>
+                </>
+              )}
               <div className='bg-white p-2 sm:p-3 md:p-4 rounded-xl text-center shadow-lg border border-gray-100 transition-all duration-300 hover:transform hover:-translate-y-1 hover:shadow-xl min-w-0'>
                 <div className='text-lg sm:text-xl md:text-2xl font-bold text-blue-600 mb-1 sm:mb-2 truncate'>
                   {mcpResult.language || t('infraScan.target.unknown')}
@@ -461,13 +488,7 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
                     isFullscreen ? 'px-10 py-6' : 'p-2 sm:p-4'
                   }`}>
                     {(!mcpResult.results || mcpResult.results.length === 0) ? (
-                      <div className="text-center text-gray-500 py-12 flex flex-col items-center justify-center">
-                        <div className="bg-green-50 p-4 rounded-full mb-4">
-                          <ShieldCheck className="w-12 h-12 text-green-500" />
-                        </div>
-                        <h3 className="text-lg font-medium text-gray-900 mb-1">{t('mcp.noRisksFound')}</h3>
-                        <p className="text-sm text-gray-500">{noRisksDescriptionText}</p>
-                      </div>
+                      renderEmptyFindings('py-12')
                     ) : (
                       <div>
                         <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -625,6 +646,7 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
               ? 'max-w-[1200px] w-full mx-auto'
               : 'w-full'
           }`}>
+            {isIncomplete && incompleteNotice}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
               <div className="mb-4">
                 <TabsList className="grid w-full grid-cols-2">
@@ -646,13 +668,7 @@ const McpStepDetail: React.FC<McpStepDetailProps> = ({
               <div className="w-full">
                 <TabsContent value="results" className="space-y-4">
                   {!step.mcpResult.results || step.mcpResult.results.length === 0 ? (
-                    <div className="text-center text-gray-500 py-8 flex flex-col items-center justify-center">
-                      <div className="bg-green-50 p-4 rounded-full mb-4">
-                        <ShieldCheck className="w-12 h-12 text-green-500" />
-                      </div>
-                      <h3 className="text-lg font-medium text-gray-900 mb-1">{t('mcp.noRisksFound')}</h3>
-                      <p className="text-sm text-gray-500">{noRisksDescriptionText}</p>
-                    </div>
+                    renderEmptyFindings('py-8')
                   ) : (
                     <div>
                       <div className="mb-4">

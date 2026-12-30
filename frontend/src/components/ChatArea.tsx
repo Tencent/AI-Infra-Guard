@@ -1760,7 +1760,9 @@ const ChatArea: React.FC<ChatAreaProps> = ({ selectedStep, onStepSelect, onMcpRe
                         </span>
                       </div>
                       <div className='text-gray-900 whitespace-pre-wrap p-6 py-2'>
-                        {currentTask?.type === 'Model-Redteam-Report' ? (
+                        {currentTask?.type === 'Mcp-Scan' && message.mcpResult?.scanNote === 'possibly-incomplete' ? (
+                          <>{t('mcp.incompleteReport')}</>
+                        ) : currentTask?.type === 'Model-Redteam-Report' ? (
                           <>{t('chatArea.taskCompleted.redteamReport')}</>
                         ) : currentTask?.type === 'Model-Jailbreak' ? (
                           <>{t('chatArea.taskCompleted.jailbreak')}</>

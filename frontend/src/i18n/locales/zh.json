@@ -139,6 +139,9 @@
     }
   },
   "mcp": {
+    "incompleteReport": "报告可能不完整",
+    "incompleteReportDescription": "仅展示已完整解析的发现，无法给出安全评分。",
+    "noParsedFindings": "未能从本报告中解析出完整的发现。",
     "scanResult": "MCP扫描结果",
     "scanResultSkill": "Skill扫描结果",
     "vulnerabilities": "漏洞",
