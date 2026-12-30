@@ -39,6 +39,7 @@ from skill_scan.utils.loging import logger
 from skill_scan.utils.pre_scan import pre_scan
 from skill_scan.utils.project_analyzer import analyze_language, calc_skill_score, get_top_language
 from skill_scan.utils.prompt_manager import prompt_manager
+from skill_scan.utils.semantic_slicer import is_appledouble_file
 
 # Only .git is fully skipped from tree walks (clone noise).
 _TREE_SKIP_DIRS = {".git"}
@@ -82,6 +83,21 @@ _AUDITABLE_EXTS = {
 }
 
 
+def _is_metadata_file(path: str) -> bool:
+    """Check whether *path* is an OS metadata file.
+
+    Fixed names (.DS_Store, Thumbs.db, ...) are matched by name. "._*" files
+    only count as metadata when they carry the AppleDouble magic header, so
+    a script such as ``._setup.py`` is still audited.
+    """
+    fname = os.path.basename(path)
+    if fname in _METADATA_FILENAMES:
+        return True
+    if not any(fname.startswith(p) for p in _METADATA_PREFIXES):
+        return False
+    return is_appledouble_file(path)
+
+
 def _is_empty_or_metadata_only(repo_dir: str) -> bool:
     """Check whether the directory is empty or contains only OS metadata files.
 
@@ -94,11 +110,7 @@ def _is_empty_or_metadata_only(repo_dir: str) -> bool:
         for fname in files:
             if fname in _TREE_SKIP_FILES:
                 continue
-            is_meta = (
-                fname in _METADATA_FILENAMES
-                or any(fname.startswith(p) for p in _METADATA_PREFIXES)
-            )
-            if not is_meta:
+            if not _is_metadata_file(os.path.join(root, fname)):
                 return False
     return True
 
@@ -116,9 +128,7 @@ def _is_non_skill_package(repo_dir: str) -> bool:
     for root, dirs, files in os.walk(repo_dir):
         dirs[:] = [d for d in dirs if d != ".git"]
         for fname in files:
-            if fname in _TREE_SKIP_FILES or fname in _METADATA_FILENAMES:
-                continue
-            if any(fname.startswith(p) for p in _METADATA_PREFIXES):
+            if fname in _TREE_SKIP_FILES or _is_metadata_file(os.path.join(root, fname)):
                 continue
             if fname.lower() == "skill.md":
                 return False

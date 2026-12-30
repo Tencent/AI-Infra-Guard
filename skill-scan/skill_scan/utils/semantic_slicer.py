@@ -60,6 +60,9 @@ _METADATA_FILENAMES = frozenset({
     "._.DS_Store",
 })
 _METADATA_PREFIXES = (".__", "._")
+# macOS AppleDouble files start with this magic number; a "._*" name alone
+# is not enough, since any file can be named that way.
+_APPLEDOUBLE_MAGIC = b"\x00\x05\x16\x07"
 
 DEFAULT_MAX_FILE_SIZE = 512 * 1024  # 512 KB
 DEFAULT_MAX_CHUNK_CHARS = 800
@@ -256,8 +259,22 @@ class _Block:
     line_end: int
 
 
-def is_semantic_file(rel_path: str) -> bool:
-    """Return True iff *rel_path* is a pure semantic/documentation file in scope."""
+def is_appledouble_file(path: str) -> bool:
+    """Return True iff the file at *path* starts with the AppleDouble magic header."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(_APPLEDOUBLE_MAGIC)) == _APPLEDOUBLE_MAGIC
+    except OSError:
+        # Unreadable or special files are not provably metadata; keep them in scope.
+        return False
+
+
+def is_semantic_file(rel_path: str, abs_path: str | None = None) -> bool:
+    """Return True iff *rel_path* is a pure semantic/documentation file in scope.
+
+    Without *abs_path* a "._*" name is taken as OS metadata. With it, such a
+    file is only skipped when it really is an AppleDouble file.
+    """
     norm = rel_path.replace("\\", "/")
     while norm.startswith("./"):
         norm = norm[2:]
@@ -270,7 +287,9 @@ def is_semantic_file(rel_path: str) -> bool:
     fname = parts[-1]
     if fname in _SKIP_FILES or fname in _METADATA_FILENAMES:
         return False
-    if any(fname.startswith(prefix) for prefix in _METADATA_PREFIXES):
+    if any(fname.startswith(prefix) for prefix in _METADATA_PREFIXES) and (
+        abs_path is None or is_appledouble_file(abs_path)
+    ):
         return False
     if fname.lower() in SEMANTIC_FILENAMES:
         return True
@@ -677,7 +696,7 @@ def _iter_semantic_files(repo_dir: str) -> list[str]:
         for fname in sorted(files):
             fpath = os.path.join(root, fname)
             rel = os.path.relpath(fpath, repo_dir).replace(os.sep, "/")
-            if is_semantic_file(rel):
+            if is_semantic_file(rel, fpath):
                 candidates.append(rel)
 
     def sort_key(rel: str) -> tuple[int, int, str]:
