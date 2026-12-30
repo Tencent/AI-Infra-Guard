@@ -436,7 +436,8 @@ func (r *Runner) RunEnumeration() {
 	r.hm.Scan(func(k, _ []byte) error {
 		wg.Add()
 		target := string(k)
-		if !strings.HasPrefix(target, "http") {
+		// "http" alone is not a scheme: "http-gateway:8080" is a plain host.
+		if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
 			go func() {
 				defer wg.Done()
 				r.rateLimiter.Take()
