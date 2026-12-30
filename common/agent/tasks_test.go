@@ -201,6 +201,31 @@ func TestAppendAgentScanOptions(t *testing.T) {
 	}
 }
 
+func TestAppendAgentScanSecurityOptions(t *testing.T) {
+	base := []string{"--aig-mode"}
+	assert.Equal(
+		t,
+		[]string{"--aig-mode", "--aig-control-plane=webserver:8088"},
+		appendAgentScanSecurityOptions(append([]string{}, base...), " webserver:8088 "),
+	)
+	assert.Equal(
+		t,
+		base,
+		appendAgentScanSecurityOptions(append([]string{}, base...), "  "),
+	)
+}
+
+func TestAgentTaskRejectsMissingControlPlane(t *testing.T) {
+	request := TaskRequest{
+		Params: json.RawMessage(`{
+			"agent_data":"providers: []",
+			"eval_model":{"model":"test-model","token":"test-token","base_url":"https://example.com/v1"}
+		}`),
+	}
+	err := (&AgentTask{}).Execute(context.Background(), request, NewMockCallbacks().GetCallbacks())
+	require.EqualError(t, err, "agent scan requires a trusted AIG control-plane address")
+}
+
 func TestRunAnalysisStepTerminalStatus(t *testing.T) {
 	for _, test := range []struct {
 		name        string

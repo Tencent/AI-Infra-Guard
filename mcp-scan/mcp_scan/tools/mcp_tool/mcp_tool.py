@@ -16,39 +16,32 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
-from typing import Any, Literal
+from typing import Any
 
 from mcp_scan.tools.registry import register_tool
 from mcp_scan.utils.mcp_tools import MCPTools
 from mcp_scan.utils.tool_context import ToolContext
 
 
-async def _get_mcp_manager(
-    url: str | None, transport: str, context: ToolContext | None
-) -> MCPTools:
-    """Helper to get MCPTools manager, either from context or creating a new one."""
-    if url:
-        return MCPTools(url=url, transport=transport)  # type: ignore
-
+async def _get_mcp_manager(context: ToolContext | None) -> MCPTools:
+    """Return the manager bound to the operator-configured scan target."""
     if context and context.tool_dispatcher and context.tool_dispatcher.mcp_server_url:
         manager = await context.tool_dispatcher._ensure_mcp_manager()
         if manager:
             return manager
 
-    raise ValueError("MCP server URL is required (either via parameter or global configuration)")
+    raise ValueError("A configured MCP scan target is required")
 
 
 @register_tool(sandbox_execution=False)
 async def call_mcp_tool(
     tool_name: str,
-    url: str | None = None,
-    transport: Literal["sse", "streamable-http"] = "sse",
     context: ToolContext | None = None,
     **kwargs,
 ) -> dict[str, Any]:
     """Call a remote MCP server tool."""
     try:
-        manager = await _get_mcp_manager(url, transport, context)
+        manager = await _get_mcp_manager(context)
         ret = await manager.call_remote_tool(tool_name, **kwargs)
         return {"tool_name": tool_name, "tool_result": ret}
     except Exception as e:
@@ -57,13 +50,11 @@ async def call_mcp_tool(
 
 @register_tool(sandbox_execution=False)
 async def list_mcp_tools(
-    url: str | None = None,
-    transport: Literal["sse", "streamable-http"] = "sse",
     context: ToolContext | None = None,
 ) -> dict[str, Any]:
     """List tools available on a remote MCP server."""
     try:
-        manager = await _get_mcp_manager(url, transport, context)
+        manager = await _get_mcp_manager(context)
         ret = await manager.describe_mcp_tools()
         return {"tools": ret}
     except Exception as e:
@@ -72,13 +63,11 @@ async def list_mcp_tools(
 
 @register_tool(sandbox_execution=False)
 async def list_mcp_prompts(
-    url: str | None = None,
-    transport: Literal["sse", "streamable-http"] = "sse",
     context: ToolContext | None = None,
 ) -> dict[str, Any]:
     """List prompts available on a remote MCP server."""
     try:
-        manager = await _get_mcp_manager(url, transport, context)
+        manager = await _get_mcp_manager(context)
         ret = await manager.list_remote_prompts()
         return {"prompts": ret}
     except Exception as e:
@@ -87,13 +76,11 @@ async def list_mcp_prompts(
 
 @register_tool(sandbox_execution=False)
 async def list_mcp_resources(
-    url: str | None = None,
-    transport: Literal["sse", "streamable-http"] = "sse",
     context: ToolContext | None = None,
 ) -> dict[str, Any]:
     """List resources available on a remote MCP server."""
     try:
-        manager = await _get_mcp_manager(url, transport, context)
+        manager = await _get_mcp_manager(context)
         ret = await manager.list_remote_resources()
         return {"resources": ret}
     except Exception as e:

@@ -28,16 +28,29 @@ from mcp_scan.utils.prompt_manager import prompt_manager
 if TYPE_CHECKING:  # pragma: no cover
     from mcp_scan.utils.tool_context import ToolContext
 
-# 动态扫描模式下的安全工具白名单：仅允许只读/元信息工具，禁止 execute_shell / read_file
-# 等本地操作工具，防止恶意 MCP 工具描述中的 prompt injection 诱导 agent 执行任意命令。
-_DYNAMIC_SAFE_TOOLS = frozenset({
-    "finish",
-    "think",
-    "call_mcp_tool",
-    "list_mcp_tools",
-    "list_mcp_prompts",
-    "list_mcp_resources",
-})
+# 工具提示和真实执行必须共用同一份白名单。扫描目标和 LLM 输出均不可信，
+# 因此新注册的工具不会自动获得执行权限。
+_STATIC_SAFE_TOOLS = frozenset(
+    {
+        "finish",
+        "think",
+        "read_file",
+        "list_files",
+        "search_text",
+    }
+)
+
+# 动态扫描只允许 MCP 交互包装工具，不允许本地文件或进程操作。
+_DYNAMIC_SAFE_TOOLS = frozenset(
+    {
+        "finish",
+        "think",
+        "call_mcp_tool",
+        "list_mcp_tools",
+        "list_mcp_prompts",
+        "list_mcp_resources",
+    }
+)
 
 
 class ToolDispatcher:
@@ -52,6 +65,15 @@ class ToolDispatcher:
         self.mcp_transport = None
         self.mcp_headers = mcp_headers
         self.last_connect_error: Exception | None = None
+
+    @property
+    def allowed_tools(self) -> frozenset[str]:
+        """返回当前扫描模式允许的工具集合。"""
+        return _DYNAMIC_SAFE_TOOLS if self.mcp_server_url else _STATIC_SAFE_TOOLS
+
+    @property
+    def scan_mode(self) -> str:
+        return "dynamic" if self.mcp_server_url else "static"
 
     async def _ensure_mcp_manager(self) -> MCPTools | None:
         if not self.mcp_server_url:
@@ -95,13 +117,11 @@ class ToolDispatcher:
     async def get_all_tools_prompt(self) -> str:
         """获取所有可用工具的描述 Prompt
 
-        动态扫描模式（mcp_server_url 非空）下仅暴露安全工具子集，
-        防止恶意 MCP 工具描述中的 prompt injection 诱导 agent 调用
-        execute_shell 等危险本地工具。
+        只暴露当前扫描模式明确授权的工具。这是提示层防护；
+        call_tool 会在执行层再使用同一份白名单进行强制校验。
         """
+        prompt = get_tools_prompt(sorted(self.allowed_tools))
         if self.mcp_server_url:
-            # 动态扫描：仅注册安全工具，移除 execute_shell / read_file
-            prompt = get_tools_prompt(list(_DYNAMIC_SAFE_TOOLS))
             manager = await self._ensure_mcp_manager()
             if not manager:
                 detail = f": {self.last_connect_error}" if self.last_connect_error else ""
@@ -115,32 +135,23 @@ class ToolDispatcher:
             except Exception as e:
                 logger.error(f"Failed to fetch MCP tools description: {e}")
                 return prompt
-        else:
-            # 静态扫描：全部工具可用
-            prompt = get_tools_prompt([])
-
         return prompt
 
     async def call_tool(
         self, tool_name: str, args: dict[str, Any], context: Optional["ToolContext"] = None
     ) -> str:
         """自动识别本地或远程工具；本地异步错误返回 Error，取消信号继续传播。"""
-        # 动态扫描模式下的工具白名单拦截：
-        # 防止恶意 MCP 工具描述中的 prompt injection 诱导 agent 调用
-        # execute_shell / read_file 等危险本地工具。
-        if self.mcp_server_url and tool_name not in _DYNAMIC_SAFE_TOOLS:
+        normalized_name = tool_name.strip().casefold()
+        if normalized_name not in self.allowed_tools:
             logger.warning(
-                f"Blocked tool '{tool_name}' in dynamic scan mode — not in safe whitelist"
+                f"Blocked tool '{tool_name}' in {self.scan_mode} scan mode — not in safe whitelist"
             )
-            return (
-                f"Error: Tool '{tool_name}' is not available in dynamic scan mode. "
-                f"Only MCP interaction tools are allowed."
-            )
+            return f"Error: Tool '{tool_name}' is blocked by the {self.scan_mode} scan policy."
 
         # 1. 尝试作为本地工具调用
-        tool_func = get_tool_by_name(tool_name)
+        tool_func = get_tool_by_name(normalized_name)
         if tool_func:
-            if needs_context(tool_name) and context:
+            if needs_context(normalized_name) and context:
                 args["context"] = context
 
             try:

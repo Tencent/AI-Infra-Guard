@@ -449,7 +449,11 @@ func HandleGetAgentConfig(c *gin.Context) {
 
 // testAgentConnectivity verifies Agent configuration connectivity.
 // Returns (success, message, error).
-func testAgentConnectivity(content string) (bool, string, error) {
+func testAgentConnectivity(content, controlPlane string) (bool, string, error) {
+	controlPlane = strings.TrimSpace(controlPlane)
+	if controlPlane == "" {
+		return false, "", errors.New("trusted AIG control-plane address is required")
+	}
 	agentScanDir, err := utils.ResolveAgentScanDir()
 	if err != nil {
 		return false, "", fmt.Errorf("failed to resolve agent-scan directory: %v", err)
@@ -474,10 +478,12 @@ func testAgentConnectivity(content string) (bool, string, error) {
 
 	// Run Python connectivity test script using uv
 	var lastLine string
+	argv := []string{"run", "test_client_connect.py", "--client_file", tmpFile.Name()}
+	argv = append(argv, "--aig-control-plane", controlPlane)
 	err = utils.RunCmd(
 		agentScanDir,
 		uvBin,
-		[]string{"run", "test_client_connect.py", "--client_file", tmpFile.Name()},
+		argv,
 		func(line string) {
 			lastLine += line
 		},
@@ -499,7 +505,23 @@ func testAgentConnectivity(content string) (bool, string, error) {
 	return result.Content.Success, result.Content.Message, nil
 }
 
+func requestLocalControlPlane(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if localAddr := c.Request.Context().Value(http.LocalAddrContextKey); localAddr != nil {
+			return fmt.Sprint(localAddr)
+		}
+	}
+	return ""
+}
+
+// HandleSaveAgentConfig keeps the original handler API while deriving the
+// trusted listener address from the request context. RunWebServer uses the
+// configured bind address directly through handleSaveAgentConfig below.
 func HandleSaveAgentConfig(c *gin.Context) {
+	handleSaveAgentConfig(c, requestLocalControlPlane(c))
+}
+
+func handleSaveAgentConfig(c *gin.Context, controlPlane string) {
 	username := c.GetString("username")
 	if !validateUsername(username) {
 		username = PublicUser
@@ -536,7 +558,7 @@ func HandleSaveAgentConfig(c *gin.Context) {
 	// Validate Agent connectivity before saving the config (skip when ?verify=false).
 	skipVerify := strings.ToLower(strings.TrimSpace(c.Query("verify"))) == "false"
 	if !skipVerify {
-		success, message, err := testAgentConnectivity(content)
+		success, message, err := testAgentConnectivity(content, controlPlane)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"status":  1,
@@ -820,7 +842,12 @@ type ConnectResultUpdate struct {
 	Content ConnectResultContent `json:"content"`
 }
 
+// HandleAgentConnect keeps the original handler API for external routers.
 func HandleAgentConnect(c *gin.Context) {
+	handleAgentConnect(c, requestLocalControlPlane(c))
+}
+
+func handleAgentConnect(c *gin.Context, controlPlane string) {
 	var req AgentConnectRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -839,7 +866,7 @@ func HandleAgentConnect(c *gin.Context) {
 	}
 
 	// Delegate to shared connectivity test helper
-	success, message, err := testAgentConnectivity(req.Content)
+	success, message, err := testAgentConnectivity(req.Content, controlPlane)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  1,
@@ -861,7 +888,20 @@ func HandleAgentConnect(c *gin.Context) {
 	}
 }
 
+// HandleAgentPromptTest keeps the original handler API for external routers.
 func HandleAgentPromptTest(c *gin.Context) {
+	handleAgentPromptTest(c, requestLocalControlPlane(c))
+}
+
+func handleAgentPromptTest(c *gin.Context, controlPlane string) {
+	controlPlane = strings.TrimSpace(controlPlane)
+	if controlPlane == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  1,
+			"message": "trusted AIG control-plane address is required",
+		})
+		return
+	}
 	var req AgentPromptTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -927,10 +967,14 @@ func HandleAgentPromptTest(c *gin.Context) {
 		return
 	}
 	var lastLine string
+	argv := []string{
+		"run", "test_client_connect.py", "--client_file", tmpFile.Name(), "--prompt", req.Prompt,
+	}
+	argv = append(argv, "--aig-control-plane", controlPlane)
 	err = utils.RunCmd(
 		agentScanDir,
 		uvBin,
-		[]string{"run", "test_client_connect.py", "--client_file", tmpFile.Name(), "--prompt", req.Prompt},
+		argv,
 		func(line string) {
 			lastLine += line
 		},

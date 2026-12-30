@@ -42,6 +42,10 @@ from agent_scan import __version__ as _AIG_AGENT_SCAN_VERSION
 from agent_scan.core.agent import Agent
 from agent_scan.core.agent_adapter.adapter import AIProviderClient
 from agent_scan.core.agent_adapter.connectivity import connectivity
+from agent_scan.core.agent_adapter.network_policy import (
+    OutboundPolicyError,
+    configure_default_outbound_policy,
+)
 from agent_scan.utils import config
 from agent_scan.utils.aig_logger import scanLogger
 from agent_scan.utils.llm import LLM
@@ -161,6 +165,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--aig-control-plane",
+        default="",
+        help="Trusted AIG control-plane host:port to exclude from AgentScan outbound requests. "
+        "The Go backend supplies this automatically.",
+    )
+
+    parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -174,10 +185,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 async def main() -> None:
     """Async main entry point."""
     args = parse_args()
-
-    # AIG integration mode: enabled via --aig-mode when invoked by the Go backend.
     if args.aig_mode:
         scanLogger.enable()
+
+    # Configure the process-wide egress boundary before constructing either
+    # the evaluation LLM or any provider clients.  AIG_SERVER is a backwards-
+    # compatible trusted fallback; current Go launchers pass the exact server
+    # value explicitly so -server based workers are protected as well.
+    control_plane = args.aig_control_plane.strip()
+    if not control_plane and args.aig_mode:
+        control_plane = os.getenv("AIG_SERVER", "").strip()
+    if args.aig_mode and not control_plane:
+        logger.error(
+            "AIG mode requires a trusted control-plane address; refusing to run fail-open"
+        )
+        scanLogger.error_log(
+            "AIG mode requires a trusted control-plane address; refusing to run fail-open"
+        )
+        raise SystemExit(2)
+    try:
+        configure_default_outbound_policy([control_plane] if control_plane else [])
+    except OutboundPolicyError as exc:
+        logger.error(f"Invalid AIG outbound network policy: {exc}")
+        scanLogger.error_log(f"Invalid AIG outbound network policy: {exc}")
+        raise SystemExit(2)
 
     override_api_key, override_model, override_base_url = (
         resolve_runtime_override(args)

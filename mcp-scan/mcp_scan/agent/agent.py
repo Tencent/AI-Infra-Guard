@@ -236,9 +236,9 @@ class ScanPipeline:
         if inject_repo_tree:
             repo_tree = _build_repo_tree(repo_dir)
             if stage.language == "en":
-                user_msg += f"\n\nThe following is the complete directory structure of the project for your reference:\n```\n{repo_tree}\n```"
+                user_msg += f"\n\nThe following is the initial project directory structure (it may be truncated; use list_files for pagination):\n```\n{repo_tree}\n```"
             else:
-                user_msg += f"\n\n以下是该项目的完整目录结构，供你参考：\n```\n{repo_tree}\n```"
+                user_msg += f"\n\n以下是该项目的初始目录结构（可能截断；请使用 list_files 分页查看）：\n```\n{repo_tree}\n```"
 
         if inject_pre_scan:
             pre_scan_hints = pre_scan(repo_dir)
@@ -501,6 +501,7 @@ markdown格式返回
             ),
             repo_dir,
             prompt,
+            inject_repo_tree=True,
         )
 
         # Stage 2: Code Audit

@@ -28,13 +28,12 @@ Adapted from skill-scan's pre_scan.py with MCP-specific patterns added.
 
 import os
 import re
-from typing import List, Tuple
 
 from mcp_scan.utils import strip_surrogates
 from mcp_scan.utils.loging import logger
 
 # High-risk pattern definitions: (pattern name, regex, description)
-_PATTERNS: List[Tuple[str, re.Pattern, str]] = [
+_PATTERNS: list[tuple[str, re.Pattern, str]] = [
     (
         'curl_pipe_exec',
         re.compile(r'curl\s+.*\|\s*(ba)?sh|wget\s+.*\|\s*(ba)?sh|curl\s+-[^|]*\|\s*(python|ruby|perl)', re.IGNORECASE),
@@ -119,10 +118,15 @@ def pre_scan(repo_dir: str) -> str:
     Run a static pre-scan of the project and return the security audit hint text.
     Returns an empty string if no high-risk patterns are found.
     """
-    findings: List[dict] = []
+    findings: list[dict] = []
+    allowed_root = os.path.realpath(repo_dir)
 
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in _SKIP_DIRS and not os.path.islink(os.path.join(root, d))
+        ]
         for fname in files:
             if fname in _SKIP_FILES:
                 continue
@@ -131,11 +135,19 @@ def pre_scan(repo_dir: str) -> str:
                 continue
             fpath = os.path.join(root, fname)
             try:
-                if os.path.getsize(fpath) > _MAX_FILE_SIZE:
+                # A repository is attacker-controlled input. Do not let a file
+                # symlink turn the automatic pre-scan into an arbitrary host
+                # file reader before the model tool policy is applied.
+                if os.path.islink(fpath):
                     continue
-                with open(fpath, 'r', encoding='utf-8', errors='ignore') as f:
+                resolved_path = os.path.realpath(fpath)
+                if os.path.commonpath([allowed_root, resolved_path]) != allowed_root:
+                    continue
+                if os.path.getsize(resolved_path) > _MAX_FILE_SIZE:
+                    continue
+                with open(resolved_path, encoding='utf-8', errors='ignore') as f:
                     content = f.read()
-            except (PermissionError, OSError):
+            except (PermissionError, OSError, ValueError):
                 continue
 
             rel_path = os.path.relpath(fpath, repo_dir)

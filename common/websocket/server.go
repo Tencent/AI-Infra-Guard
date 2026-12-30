@@ -183,10 +183,16 @@ func RunWebServer(options *version.Options) {
 			{
 				agentConfigs.GET("/names", HandleListAgentNames)
 				agentConfigs.GET("/:name", HandleGetAgentConfig)
-				agentConfigs.POST("/:name", HandleSaveAgentConfig)
+				agentConfigs.POST("/:name", func(c *gin.Context) {
+					handleSaveAgentConfig(c, options.WebServerAddr)
+				})
 				agentConfigs.DELETE("/:name", HandleDeleteAgentConfig)
-				agentConfigs.POST("/connect", HandleAgentConnect)
-				agentConfigs.POST("/prompt_test", HandleAgentPromptTest)
+				agentConfigs.POST("/connect", func(c *gin.Context) {
+					handleAgentConnect(c, options.WebServerAddr)
+				})
+				agentConfigs.POST("/prompt_test", func(c *gin.Context) {
+					handleAgentPromptTest(c, options.WebServerAddr)
+				})
 				agentConfigs.GET("/template", HandleAgentTemplate)
 			}
 			// 算子列表

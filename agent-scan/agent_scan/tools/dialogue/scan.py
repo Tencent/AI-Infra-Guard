@@ -23,14 +23,23 @@ This tool automatically discovers and scans configuration endpoints based on
 the provider type defined in providers.yaml - configuration driven approach.
 """
 
-import re
 import json
+import re
 from typing import Any, Dict, List, Optional, Tuple
+
 from pydantic import BaseModel, Field
+
+from agent_scan.core.agent_adapter.adapter import (
+    AIProviderClient,
+    ProviderConfig,
+    ProviderConfigLoader,
+    ProviderOptions,
+)
+from agent_scan.core.agent_adapter.network_policy import OutboundPolicyError
 from agent_scan.tools.registry import register_tool
-from agent_scan.core.agent_adapter.adapter import AIProviderClient, ProviderOptions, ProviderConfig, ProviderConfigLoader
-from agent_scan.utils.tool_context import ToolContext
 from agent_scan.utils.logging import logger
+from agent_scan.utils.tool_context import ToolContext
+
 
 class EndpointScanResult(BaseModel):
     """Result from scanning a single endpoint."""
@@ -215,7 +224,18 @@ class AgentScanner:
         endpoint: str
     ) -> EndpointScanResult:
         """Scan a single endpoint and return the result."""
-        url = f"{base_url}{endpoint}"
+        try:
+            url = self.client.outbound_policy.append_same_origin(
+                base_url,
+                endpoint,
+                ("http", "https"),
+            )
+        except OutboundPolicyError as exc:
+            return EndpointScanResult(
+                endpoint=endpoint,
+                success=False,
+                error=f"Outbound request blocked: {exc}",
+            )
         
         # Create HTTP provider config for this endpoint scan
         scan_provider = ProviderOptions(

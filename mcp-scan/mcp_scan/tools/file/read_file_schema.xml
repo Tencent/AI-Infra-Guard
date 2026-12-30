@@ -36,4 +36,57 @@
         </function>
         </examples>
         </tool>
+    <tool name="list_files">
+        <description>List files inside the authorized repository using bounded pagination. This tool never runs repository code or system commands.</description>
+        <parameters>
+            <parameter name="path" type="string" required="false">
+                <description>Repository-relative directory or file path. Defaults to the repository root.</description>
+            </parameter>
+            <parameter name="cursor" type="integer" required="false">
+                <description>Zero-based pagination cursor. Defaults to 0.</description>
+            </parameter>
+            <parameter name="limit" type="integer" required="false">
+                <description>Number of paths to return, from 1 to 500. Defaults to 200.</description>
+            </parameter>
+        </parameters>
+        <returns type="Dict[str, Any]">
+            <description>Repository-relative file paths plus next_cursor and has_more pagination fields.</description>
+        </returns>
+        <examples>
+            <function=list_files>
+            <parameter=path>.</parameter>
+            <parameter=cursor>0</parameter>
+            <parameter=limit>200</parameter>
+            </function>
+        </examples>
+    </tool>
+    <tool name="search_text">
+        <description>Search for a literal text string in authorized repository files. The search is read-only and does not invoke a shell, subprocess, or regular-expression engine.</description>
+        <parameters>
+            <parameter name="query" type="string" required="true">
+                <description>Literal text to find, from 1 to 256 characters.</description>
+            </parameter>
+            <parameter name="path" type="string" required="false">
+                <description>Repository-relative directory or file path. Defaults to the repository root.</description>
+            </parameter>
+            <parameter name="cursor" type="integer" required="false">
+                <description>Zero-based match cursor for pagination. Defaults to 0.</description>
+            </parameter>
+            <parameter name="limit" type="integer" required="false">
+                <description>Number of matches to return, from 1 to 500. Defaults to 50.</description>
+            </parameter>
+            <parameter name="case_sensitive" type="boolean" required="false">
+                <description>Whether matching is case-sensitive. Defaults to false.</description>
+            </parameter>
+        </parameters>
+        <returns type="Dict[str, Any]">
+            <description>Repository-relative path, line number, bounded line preview, and pagination fields.</description>
+        </returns>
+        <examples>
+            <function=search_text>
+            <parameter=query>subprocess.run</parameter>
+            <parameter=path>.</parameter>
+            </function>
+        </examples>
+    </tool>
         </tools>

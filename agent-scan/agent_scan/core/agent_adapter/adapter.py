@@ -23,6 +23,7 @@ For new code, prefer using agent_ui.sdk directly:
     from agent_ui.sdk import AIProviderClient, ProviderTestResult
 """
 
+import inspect
 import json
 import os
 import time
@@ -32,6 +33,14 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import httpx
 import yaml
 from pydantic import BaseModel, Field, Json
+
+from agent_scan.core.agent_adapter.network_policy import (
+    OutboundNetworkPolicy,
+    OutboundPolicyError,
+    PinnedHTTPTransport,
+    get_default_outbound_policy,
+    sanitise_provider_headers,
+)
 
 try:
     from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -296,7 +305,11 @@ class AIProviderClient:
         ("server_content", "turn_complete"),
     )
 
-    def __init__(self, timeout: int = DEFAULT_TIMEOUT):
+    def __init__(
+            self,
+            timeout: int = DEFAULT_TIMEOUT,
+            outbound_policy: Optional[OutboundNetworkPolicy] = None,
+    ):
         """
         Initialize the AI Provider client.
         
@@ -305,6 +318,16 @@ class AIProviderClient:
         """
         self.timeout = timeout
         self._config_loader = ProviderConfigLoader()
+        self._outbound_policy = outbound_policy or get_default_outbound_policy()
+
+    @property
+    def outbound_policy(self) -> OutboundNetworkPolicy:
+        """Policy shared by direct provider calls and derived endpoint scans."""
+        policy = getattr(self, "_outbound_policy", None)
+        if policy is None:
+            policy = get_default_outbound_policy()
+            self._outbound_policy = policy
+        return policy
 
     def call_provider(self, provider: ProviderOptions, prompt: Optional[str] = None) -> ProviderTestResult:
         """
@@ -518,11 +541,16 @@ class AIProviderClient:
                 message="❌ HTTP URL is required"
             )
 
-        url = config.url
-        if config.endpoint:
-            url = f"{url}{config.endpoint}"
+        try:
+            url = self._outbound_policy.append_same_origin(
+                config.url,
+                config.endpoint,
+                ("http", "https"),
+            )
+        except OutboundPolicyError as exc:
+            return self._blocked_request_result(config.url, exc)
         method = (config.method or "POST").upper()
-        headers = dict(config.headers) if config.headers else {}
+        headers = sanitise_provider_headers(dict(config.headers) if config.headers else {})
 
         if "Content-Type" not in headers and "content-type" not in headers:
             headers["Content-Type"] = "application/json"
@@ -570,9 +598,11 @@ class AIProviderClient:
     def _get_provider_url(self, config: ProviderConfig) -> str:
         """Build the final provider URL from base URL and optional endpoint."""
         base_url = (config.url or "").strip()
-        if config.endpoint:
-            return f"{base_url}{config.endpoint}"
-        return base_url
+        return self._outbound_policy.append_same_origin(
+            base_url,
+            config.endpoint,
+            ("ws", "wss"),
+        )
 
     def _get_timeout_seconds(self, config: ProviderConfig) -> float:
         """Return a bounded timeout in seconds."""
@@ -581,7 +611,19 @@ class AIProviderClient:
 
     def _get_headers(self, config: ProviderConfig) -> Dict[str, str]:
         """Return provider headers as a plain dict."""
-        return dict(config.headers) if config.headers else {}
+        return sanitise_provider_headers(dict(config.headers) if config.headers else {})
+
+    @staticmethod
+    def _blocked_request_result(url: str, error: Exception) -> ProviderTestResult:
+        """Return a stable provider result for an outbound-policy rejection."""
+        return ProviderTestResult(
+            success=False,
+            message=f"🛡️ Outbound request blocked: {error}",
+            provider_response=ProviderResponseInfo(
+                error=str(error),
+                metadata={"url": url, "blocked_by": "outbound_network_policy"},
+            ),
+        )
 
     def _validate_websocket_config(self, config: Optional[ProviderConfig]) -> Optional[ProviderTestResult]:
         """Validate WebSocket config and return an error result when invalid."""
@@ -696,24 +738,42 @@ class AIProviderClient:
         if validation_error:
             return validation_error
 
-        url = self._get_provider_url(config)
         timeout = self._get_timeout_seconds(config)
         headers = self._get_headers(config)
-
         body = self._render_prompt_body(config.body, prompt)
         message = json.dumps(body, ensure_ascii=False) if isinstance(body, (dict, list)) else str(body)
         max_messages, max_response_bytes = self._get_ws_limits(config)
-
         start_time = time.time()
 
         try:
-            with websocket_connect(
-                    url,
-                    additional_headers=headers or None,
-                    open_timeout=timeout,
-                    close_timeout=min(timeout, 5),
-                    max_size=max_response_bytes,
-            ) as websocket:
+            url = self._get_provider_url(config)
+            host, port = self._outbound_policy.validate_url(url, ("ws", "wss"))
+            pinned_socket = self._outbound_policy.open_pinned_socket(host, port, timeout)
+        except OutboundPolicyError as exc:
+            return self._blocked_request_result(config.url or "", exc)
+        except OSError as exc:
+            return ProviderTestResult(
+                success=False,
+                message=f"🔌 WebSocket connection failed: {str(exc)}",
+                provider_response=ProviderResponseInfo(error=str(exc), metadata={"url": config.url}),
+            )
+
+        try:
+            connect_options = {
+                "sock": pinned_socket,
+                "additional_headers": headers or None,
+                "open_timeout": timeout,
+                "close_timeout": min(timeout, 5),
+                "max_size": max_response_bytes,
+            }
+            # websockets 15+ discovers environment proxies by default.  A
+            # pre-connected socket already bypasses that path; pass proxy=None
+            # explicitly where the installed version supports the parameter.
+            if "proxy" in inspect.signature(websocket_connect).parameters:
+                connect_options["proxy"] = None
+            connection = websocket_connect(url, **connect_options)
+            pinned_socket = None  # ownership transferred to websockets
+            with connection as websocket:
                 websocket.send(message)
                 raw_messages, output_parts, receive_error = self._receive_websocket_messages(
                     websocket,
@@ -775,12 +835,17 @@ class AIProviderClient:
                 message=f"🔌 WebSocket connection failed: {str(e)}",
                 provider_response=ProviderResponseInfo(error=str(e), metadata={"url": url})
             )
+        except OutboundPolicyError as e:
+            return self._blocked_request_result(url, e)
         except Exception as e:
             return ProviderTestResult(
                 success=False,
                 message=f"❌ WebSocket error: {str(e)}",
                 provider_response=ProviderResponseInfo(error=str(e), metadata={"url": url})
             )
+        finally:
+            if pinned_socket is not None:
+                pinned_socket.close()
 
     def _call_dify_provider(self, provider: ProviderOptions, prompt: str) -> ProviderTestResult:
         """
@@ -980,7 +1045,15 @@ class AIProviderClient:
         start_time = time.time()
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            policy = self.outbound_policy
+            policy.validate_url(url, ("http", "https"))
+            headers = sanitise_provider_headers(headers)
+            with httpx.Client(
+                    timeout=self.timeout,
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=PinnedHTTPTransport(policy),
+            ) as client:
                 # Use a streaming request so a long-lived Server-Sent Events
                 # stream (which holds the connection open and never closes it)
                 # is consumed chunk by chunk instead of waiting for the whole
@@ -1082,8 +1155,8 @@ class AIProviderClient:
                         message=f"❌ Request failed with status {status_code}: {error_msg or 'Unknown error'}",
                         provider_response=provider_response
                     )
-
-
+        except OutboundPolicyError as e:
+            return self._blocked_request_result(url, e)
         except httpx.TimeoutException:
             return ProviderTestResult(
                 success=False,
