@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import errno
+import ipaddress
 import json
 import socket
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 
 from agent_scan.core.agent_adapter import adapter
@@ -20,6 +22,7 @@ from agent_scan.core.agent_adapter.adapter import (
 from agent_scan.core.agent_adapter.network_policy import (
     OutboundNetworkPolicy,
     OutboundPolicyError,
+    PinnedHTTPTransport,
     configure_default_outbound_policy,
 )
 from agent_scan.tools.dialogue.scan import AgentScanner
@@ -223,6 +226,60 @@ def test_rejects_aig_task_paths_even_through_an_unknown_gateway():
         )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/knowledge/agent",
+        "/api/v1/knowledge/agent/demo?verify=false",
+        "/api/v1/knowledge/agent/names",
+        "/api/v1/knowledge/agent/template",
+        "/api/v1/knowledge/agent/connect",
+        "/api/v1/knowledge/agent/prompt_test",
+        "/api/v1/knowledge/%2561gent/demo",
+    ],
+)
+def test_rejects_entire_agent_control_plane_prefix_through_unknown_gateway(path):
+    with _http_server() as gateway:
+        policy = OutboundNetworkPolicy(["127.0.0.1:8088"])
+        result = AIProviderClient(timeout=2, outbound_policy=policy).call_provider(
+            _provider(f"http://127.0.0.1:{gateway.server_port}{path}"),
+            "hello",
+        )
+
+    assert not result.success
+    assert result.provider_response.metadata["blocked_by"] == "outbound_network_policy"
+    assert gateway.requests == []
+
+
+def test_agent_control_plane_prefix_guard_preserves_legitimate_provider_paths():
+    with _http_server() as gateway:
+        protected_policy = OutboundNetworkPolicy(["127.0.0.1:8088"])
+        neighbouring = AIProviderClient(
+            timeout=2,
+            outbound_policy=protected_policy,
+        ).call_provider(
+            _provider(
+                f"http://127.0.0.1:{gateway.server_port}"
+                "/api/v1/knowledge/agents/demo"
+            ),
+            "hello",
+        )
+        standalone = AIProviderClient(
+            timeout=2,
+            outbound_policy=OutboundNetworkPolicy(),
+        ).call_provider(
+            _provider(
+                f"http://127.0.0.1:{gateway.server_port}"
+                "/api/v1/knowledge/agent/demo"
+            ),
+            "hello",
+        )
+
+    assert neighbouring.success
+    assert standalone.success
+    assert len(gateway.requests) == 2
+
+
 def test_endpoint_cannot_rewrite_the_provider_authority():
     policy = OutboundNetworkPolicy(["127.0.0.1:8088"])
     client = AIProviderClient(timeout=1, outbound_policy=policy)
@@ -297,6 +354,40 @@ def test_dns_is_resolved_once_and_connection_is_pinned(monkeypatch):
     assert dns_calls == ["rebind.invalid"]
     assert len(target.requests) == 1
     assert control.requests == []
+
+
+def test_pinned_http_transport_falls_back_after_connect_timeout(monkeypatch):
+    policy = OutboundNetworkPolicy()
+    addresses = (
+        ipaddress.ip_address("192.0.2.1"),
+        ipaddress.ip_address("192.0.2.2"),
+    )
+    monkeypatch.setattr(policy, "resolve_and_validate", lambda _host, _port: addresses)
+
+    transport = PinnedHTTPTransport(policy)
+    attempts = []
+
+    def handle_request(request):
+        attempts.append(request.url.host)
+        if len(attempts) == 1:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        return httpx.Response(200, content=b"ok", request=request)
+
+    monkeypatch.setattr(transport._transport, "handle_request", handle_request)
+    request = httpx.Request("GET", "http://provider.invalid/v1")
+    original_url = request.url
+    original_host = request.headers["host"]
+
+    try:
+        response = transport.handle_request(request)
+    finally:
+        transport.close()
+
+    assert response.status_code == 200
+    assert attempts == ["192.0.2.1", "192.0.2.2"]
+    assert request.url == original_url
+    assert request.headers["host"] == original_host
+    assert "sni_hostname" not in request.extensions
 
 
 def test_ambient_http_proxy_cannot_capture_provider_secrets(monkeypatch):

@@ -73,8 +73,7 @@ _METADATA_ADDRESSES = frozenset(
 _AIG_SENSITIVE_PATHS = (
     "/api/v1/app/taskapi",
     "/api/v1/app/tasks",
-    "/api/v1/knowledge/agent/connect",
-    "/api/v1/knowledge/agent/prompt_test",
+    "/api/v1/knowledge/agent",
 )
 
 # Provider-supplied routing and hop-by-hop headers must not override the URL
@@ -459,7 +458,7 @@ class PinnedHTTPTransport(httpx.BaseTransport):
         original_host = request.headers.get("host")
         missing = object()
         original_sni: object | str = request.extensions.get("sni_hostname", missing)
-        last_error: httpx.ConnectError | None = None
+        last_error: httpx.ConnectError | httpx.ConnectTimeout | None = None
 
         for address in addresses:
             try:
@@ -467,7 +466,7 @@ class PinnedHTTPTransport(httpx.BaseTransport):
                 request.headers["host"] = self._authority(host, port, scheme)
                 request.extensions["sni_hostname"] = host
                 return self._transport.handle_request(request)
-            except httpx.ConnectError as exc:
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 last_error = exc
             finally:
                 request.url = original_url
