@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:model-form": "node --test tests/modelForm.test.mjs",
+    "test:curl-import": "node --test tests/curlImport.test.mjs",
     "dev": "yes | pnpm install && vite",
     "build": "yes | pnpm install && rm -rf node_modules/.vite-temp && rm -rf dist && tsc -b && vite build --mode openSource",
     "build:internal": "yes | pnpm install && rm -rf node_modules/.vite-temp && rm -rf dist && tsc -b tsconfig.internal.json && vite build --mode production",

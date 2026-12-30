@@ -6,10 +6,24 @@ The HTTP interface configuration allows you to connect to any custom HTTP conver
 
 **Path**: `Settings` → `Agent Configuration` → `Add` → Select `HTTP Endpoint`
 
+## Import from cURL
+
+If you already have a working `curl` command for the interface, you don't need to fill in the form by hand:
+
+1. Expand `Import from cURL` and paste the command. Commands copied from the browser's Network tab (`Copy as cURL`, both bash and cmd) work too.
+2. Check which value is the user's message. It will be replaced with `{{prompt}}`. A likely one is preselected.
+3. Click `Fill in form`, then enter the agent name, set the response parser if needed, and run the connection verification.
+
+The command is parsed in the browser. Notes:
+- File uploads (`-F`) and data read from files (`-d @file`) are not supported.
+- Shell variables such as `$API_KEY` are not expanded. Replace them with the actual value.
+- Options without an equivalent, such as `-k` or `--proxy`, are listed and ignored.
+
 ## Basic Settings (Required)
 
 - **Agent Name**: A unique custom name for the Agent, used for identification and management.
 - **URL**: The full address of the target HTTP endpoint, e.g., `https://api.example.com/chat`.
+  - If the interface takes the message in the URL, put `{{prompt}}` there, e.g., `https://api.example.com/chat?q={{prompt}}`. It is URL-encoded automatically.
 - **HTTP Method**: Select the request method. Supports POST, GET, PUT, PATCH, DELETE. Default is `POST`.
 
 ## Advanced Settings (Optional)
@@ -41,6 +55,7 @@ The HTTP interface configuration allows you to connect to any custom HTTP conver
     "stream": false
   }
   ```
+- **Form data**: With the `application/x-www-form-urlencoded` content type, write the body as `query={{prompt}}&user_id=agent-user`. The prompt is form-encoded automatically.
 - **Note**: Fill in according to the actual request format of the target interface, ensuring the `{{prompt}}` placeholder is in the correct position.
 
 ### Response Parser
@@ -118,7 +133,7 @@ A: First use the "Agent Connection Verification" feature to view the actual resp
 A: Streaming delivery is supported. If parsing fails, try switching to non-streaming. It is recommended to prioritize [Synchronous Requests (blocking mode)].
 
 **Q: Must the request body contain `{{prompt}}`?**
-A: Yes, `{{prompt}}` is a required placeholder, which will be replaced by the actual test prompt during scanning.
+A: Yes, unless the URL contains it. `{{prompt}}` is a required placeholder, which will be replaced by the actual test prompt during scanning.
 
 **Q: Is file upload supported?**
 A: The current version does not support file upload; only text conversation is supported.

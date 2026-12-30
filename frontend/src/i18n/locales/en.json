@@ -868,7 +868,34 @@
     "deleteSuccess": "Deleted successfully",
     "deleteFailed": "Delete failed",
     "testFailed": "Test failed",
-    "runTestRequired": "Please run the access verification test before saving."
+    "runTestRequired": "Please run the access verification test before saving.",
+    "curlImport": {
+      "title": "Import from cURL",
+      "description": "Paste a curl command to fill in the URL, method, headers and body. It is parsed in your browser only.",
+      "promptField": "Which value is the user's message?",
+      "promptFieldPlaceholder": "Select the value to replace with the test prompt",
+      "wholeBody": "Entire body",
+      "apply": "Fill in form",
+      "success": "Form filled in. Run the access verification test to check it.",
+      "noPrompt": "No value is marked as the prompt yet. Select one, or add {{placeholder}} to the URL or body yourself.",
+      "errors": {
+        "notCurl": "This is not a curl command. It must start with \"curl\".",
+        "unterminatedQuote": "A quotation mark is never closed. Was the command copied completely?",
+        "missingValue": "{{detail}} has no value.",
+        "missingUrl": "The command has no URL.",
+        "multipleUrls": "The command has more than one URL. Check for missing quotes, or import one request at a time.",
+        "invalidUrl": "The URL is not a valid http:// or https:// address.",
+        "unsupportedMethod": "HTTP method {{detail}} is not supported.",
+        "unsupportedOption": "{{detail}} is not supported.",
+        "fileInput": "{{detail}} reads from a file, which is not available here. Paste the file's content into the command."
+      },
+      "warnings": {
+        "ignoredOption": "{{detail}} has no equivalent here and will be ignored.",
+        "droppedHeader": "Header {{detail}} is set automatically and will be left out.",
+        "shellVariable": "Replace {{detail}} with its actual value.",
+        "trailingInput": "Everything after the first command will be ignored."
+      }
+    }
   },
   "modelManagement": {
     "title": "Model Management",

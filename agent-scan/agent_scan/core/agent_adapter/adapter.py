@@ -29,6 +29,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import quote, quote_plus
 
 import httpx
 import yaml
@@ -555,9 +556,38 @@ class AIProviderClient:
         if "Content-Type" not in headers and "content-type" not in headers:
             headers["Content-Type"] = "application/json"
 
-        body = self._render_prompt_body(config.body, prompt)
+        # A prompt placed in the URL (e.g. GET /chat?q={{prompt}}) must be
+        # percent-encoded, or characters such as "&" and "#" would cut it short.
+        rendered_url = self._replace_prompt(url, quote(prompt, safe=""))
 
-        return self._make_http_request(url, method, headers, body, config.transform_response)
+        if not config.body and rendered_url != url:
+            # The URL already carries the prompt, so don't add the default body.
+            body = None
+        elif self._is_form_template(config.body, headers):
+            body = self._replace_prompt(config.body, quote_plus(prompt))
+        else:
+            body = self._render_prompt_body(config.body, prompt)
+
+        return self._make_http_request(rendered_url, method, headers, body, config.transform_response)
+
+    @staticmethod
+    def _replace_prompt(template: str, value: str) -> str:
+        """Replace the prompt placeholder with an already encoded value."""
+        return template.replace("{{prompt}}", value).replace("{{ prompt }}", value)
+
+    @staticmethod
+    def _is_form_template(body_template: Any, headers: Dict[str, str]) -> bool:
+        """Return whether a body template is URL-encoded form data (``a=1&q={{prompt}}``)."""
+        if not isinstance(body_template, str):
+            return False
+        content_type = next((str(v) for k, v in headers.items() if k.lower() == "content-type"), "")
+        if "application/x-www-form-urlencoded" not in content_type.lower():
+            return False
+        try:
+            # Some configs send JSON under a form content type; keep rendering those as JSON.
+            return not isinstance(json.loads(body_template), (dict, list))
+        except json.JSONDecodeError:
+            return True
 
     def _render_prompt_body(self, body_template: Any, prompt: str) -> Any:
         """Render a provider request body by replacing prompt placeholders."""

@@ -867,7 +867,34 @@
     "deleteSuccess": "删除成功",
     "deleteFailed": "删除失败",
     "testFailed": "测试失败",
-    "runTestRequired": "请先运行接入验证测试后再保存"
+    "runTestRequired": "请先运行接入验证测试后再保存",
+    "curlImport": {
+      "title": "从 cURL 导入",
+      "description": "粘贴 curl 命令，自动填写 URL、请求方法、请求头和请求体。命令仅在浏览器本地解析。",
+      "promptField": "哪个值是用户消息？",
+      "promptFieldPlaceholder": "选择要替换为测试 Prompt 的值",
+      "wholeBody": "整个请求体",
+      "apply": "填入表单",
+      "success": "已填入表单，请运行接入验证测试进行确认。",
+      "noPrompt": "尚未指定 Prompt 的位置。请选择一个值，或自行在 URL 或请求体中添加 {{placeholder}}。",
+      "errors": {
+        "notCurl": "这不是 curl 命令，命令必须以 “curl” 开头。",
+        "unterminatedQuote": "引号没有闭合，请检查命令是否复制完整。",
+        "missingValue": "{{detail}} 缺少参数值。",
+        "missingUrl": "命令中没有 URL。",
+        "multipleUrls": "命令中包含多个 URL。请检查是否缺少引号，或每次只导入一个请求。",
+        "invalidUrl": "URL 不是有效的 http:// 或 https:// 地址。",
+        "unsupportedMethod": "不支持 HTTP 方法 {{detail}}。",
+        "unsupportedOption": "不支持 {{detail}}。",
+        "fileInput": "{{detail}} 需要读取文件，此处无法访问。请将文件内容直接粘贴到命令中。"
+      },
+      "warnings": {
+        "ignoredOption": "{{detail}} 在此处没有对应配置，将被忽略。",
+        "droppedHeader": "请求头 {{detail}} 会自动设置，将不会导入。",
+        "shellVariable": "请将 {{detail}} 替换为实际值。",
+        "trailingInput": "第一条命令之后的内容将被忽略。"
+      }
+    }
   },
   "modelManagement": {
     "title": "模型管理",

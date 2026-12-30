@@ -18,6 +18,8 @@ import { Textarea } from '../ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ui/accordion';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
+import CurlImportPanel from './CurlImportPanel';
+import type { HttpAgentFields } from '../../lib/curlImport';
 
 interface AgentTemplateField {
   field: string;
@@ -186,6 +188,7 @@ const AgentConfigForm: React.FC<AgentConfigFormProps> = ({ templates, initialDat
   const [testResponse, setTestResponse] = useState<string | null>(null);
   const [isPromptTesting, setIsPromptTesting] = useState(false);
   const [hasTestedPrompt, setHasTestedPrompt] = useState(false);
+  const [curlImportCount, setCurlImportCount] = useState(0);
 
   useEffect(() => {
     if (onChange) {
@@ -298,6 +301,15 @@ const AgentConfigForm: React.FC<AgentConfigFormProps> = ({ templates, initialDat
     setFormData((prev: any) => ({ ...prev, [field]: value }));
   };
   
+  const handleCurlImport = (fields: HttpAgentFields) => {
+    setFormData((prev: any) => ({ ...prev, ...fields }));
+    // Remount the fields so that JSON errors of the replaced values disappear
+    setCurlImportCount(count => count + 1);
+    // A test of the previous request says nothing about the imported one
+    setHasTestedPrompt(false);
+    setTestResponse(null);
+  };
+
   const processDataForSubmit = (data: any): { isValid: boolean, data: any } => {
       if (!provider || !templates[provider]) return { isValid: true, data };
       
@@ -401,6 +413,10 @@ const AgentConfigForm: React.FC<AgentConfigFormProps> = ({ templates, initialDat
         )}
       </div>
 
+      {provider === 'http' && (
+        <CurlImportPanel onImport={handleCurlImport} disabled={isSubmitting || isTesting || isPromptTesting} />
+      )}
+
       <div className="space-y-4 px-1">
         {requiredFields.map((field) => (
           <AgentConfigField
@@ -426,7 +442,7 @@ const AgentConfigForm: React.FC<AgentConfigFormProps> = ({ templates, initialDat
               <div className="space-y-4 pt-4 px-1">
                 {optionalFields.map((field) => (
                   <AgentConfigField
-                    key={field.field}
+                    key={`${field.field}-${curlImportCount}`}
                     fieldConfig={field}
                     formData={formData}
                     onChange={handleChange}
