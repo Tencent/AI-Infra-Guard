@@ -49,6 +49,8 @@ func TestRulesCoverGHSAAffectedReleases(t *testing.T) {
 		{"vllm/CVE-2026-94624", "0.31.0", "0.32.0"},   // GHSA-frvg-qw88-hww9
 		{"vllm/CVE-2026-9540", "0.18.1", ""},          // GHSA-98f3-hwg4-4rf7
 		{"ollama/CVE-2024-8063", "0.3.2", ""},         // GHSA-2xf2-gjm6-g2c6
+		{"sglang/CVE-2026-15977", "0.5.23", "1.0.0"},  // GHSA-r8xv-p3w3-58q4
+		{"sglang/CVE-2026-105245", "0.5.23", "1.0.0"}, // GHSA-r8xv-p3w3-58q4
 	}
 	for _, dir := range []string{"../../data/vuln", "../../data/vuln_en"} {
 		for _, c := range cases {
