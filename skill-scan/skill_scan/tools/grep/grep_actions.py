@@ -4,6 +4,7 @@ from typing import Any
 
 from skill_scan.tools.registry import register_tool
 from skill_scan.utils.loging import logger
+from skill_scan.utils.path_safety import is_path_within, resolve_root
 from skill_scan.utils.text_decoder import TextDecodeError, read_text_file
 from skill_scan.utils.tool_context import ToolContext
 
@@ -33,9 +34,10 @@ def grep(
         max_results = int(max_results)
     try:
         abs_path = os.path.realpath(path)
+        boundary = abs_path
         if context and context.folder:
-            folder = os.path.realpath(context.folder)
-            if os.path.commonpath([abs_path, folder]) != folder:
+            boundary = resolve_root(context.folder)
+            if not is_path_within(abs_path, boundary, root_resolved=True):
                 return {
                     'success': False,
                     'message': f'Path is not allowed: {path}',
@@ -58,6 +60,8 @@ def grep(
 
         def search_file(file_path: str):
             nonlocal files_searched
+            if not is_path_within(file_path, boundary, root_resolved=True):
+                return False
             try:
                 decoded = read_text_file(file_path)
                 texts = [(decoded.text, '')]
@@ -85,7 +89,12 @@ def grep(
             elif os.path.isdir(target):
                 if recursive:
                     for root, dirs, files in os.walk(target):
-                        dirs[:] = [d for d in sorted(dirs) if not d.startswith('.')]
+                        dirs[:] = [
+                            d
+                            for d in sorted(dirs)
+                            if not d.startswith('.')
+                            and is_path_within(os.path.join(root, d), boundary, root_resolved=True)
+                        ]
                         for fname in sorted(files):
                             if len(matches) >= max_results:
                                 return
@@ -95,7 +104,7 @@ def grep(
                         if len(matches) >= max_results:
                             return
                         full = os.path.join(target, fname)
-                        if os.path.isfile(full):
+                        if is_path_within(full, boundary, root_resolved=True) and os.path.isfile(full):
                             search_file(full)
 
         walk(abs_path)

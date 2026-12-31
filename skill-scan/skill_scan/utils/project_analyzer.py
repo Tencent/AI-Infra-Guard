@@ -29,6 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .loging import logger
+from .path_safety import is_path_within, resolve_root
 
 
 def classify_language(ext: str) -> str:
@@ -64,10 +65,17 @@ def analyze_language(directory: str) -> dict:
     """Walk the directory and count files per programming language."""
     stats = defaultdict(int)
     dir_path = Path(directory)
+    resolved_root = resolve_root(directory)
 
     try:
         for file_path in dir_path.rglob("*"):
-            if file_path.is_file():
+            if not is_path_within(str(file_path), resolved_root, root_resolved=True):
+                continue
+            try:
+                is_file = file_path.is_file()
+            except OSError:
+                continue
+            if is_file:
                 ext = file_path.suffix.lower()
                 lang = classify_language(ext)
                 if lang:

@@ -3,6 +3,7 @@ from typing import Any
 
 from skill_scan.tools.registry import register_tool
 from skill_scan.utils.loging import logger
+from skill_scan.utils.path_safety import is_path_within, resolve_root
 from skill_scan.utils.tool_context import ToolContext
 
 
@@ -20,12 +21,15 @@ def write_file(file_path: str, content: str, context: ToolContext = None) -> dic
     try:
         # Create the directory if it does not exist
         directory = os.path.realpath(os.path.dirname(file_path))
-        folder = os.path.realpath(context.folder)
-        if os.path.commonpath([directory, folder]) != folder:
-            return {
-                "success": False,
-                "message": f"Path is not allowed: {file_path}"
-            }
+        if context and context.folder:
+            folder = resolve_root(context.folder)
+            if not is_path_within(directory, folder, root_resolved=True) or not is_path_within(
+                file_path, folder, root_resolved=True
+            ):
+                return {
+                    "success": False,
+                    "message": f"Path is not allowed: {file_path}"
+                }
         if directory and not os.path.exists(directory):
             os.makedirs(directory, exist_ok=True)
             logger.info(f"Created directory: {directory}")

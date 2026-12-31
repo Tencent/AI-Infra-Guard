@@ -36,6 +36,7 @@ from skill_scan.utils.extract_vuln import (
     extract_verdict,
 )
 from skill_scan.utils.loging import logger
+from skill_scan.utils.path_safety import is_path_within, resolve_root
 from skill_scan.utils.pre_scan import pre_scan
 from skill_scan.utils.project_analyzer import analyze_language, calc_skill_score, get_top_language
 from skill_scan.utils.prompt_manager import prompt_manager
@@ -89,10 +90,18 @@ def _is_empty_or_metadata_only(repo_dir: str) -> bool:
     dirs (_TREE_FLAG_DIRS) and bytecode files still count as auditable content
     (issues #630/#631), so a project hiding payloads there is not "empty".
     """
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d != ".git"]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d != ".git"
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _TREE_SKIP_FILES:
+                continue
+            if not is_path_within(os.path.join(root, fname), resolved_root, root_resolved=True):
                 continue
             is_meta = (
                 fname in _METADATA_FILENAMES
@@ -113,10 +122,18 @@ def _is_non_skill_package(repo_dir: str) -> bool:
     stays auditable per issues #630/#631, so such packages keep going through
     the full pipeline.
     """
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d != ".git"]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d != ".git"
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _TREE_SKIP_FILES or fname in _METADATA_FILENAMES:
+                continue
+            if not is_path_within(os.path.join(root, fname), resolved_root, root_resolved=True):
                 continue
             if any(fname.startswith(p) for p in _METADATA_PREFIXES):
                 continue
@@ -131,8 +148,14 @@ def _build_repo_tree(repo_dir: str, max_files: int = 200) -> str:
     """Generate a repo directory tree string to inject directly into the initial prompt"""
     lines = []
     total = 0
+    resolved_root = resolve_root(repo_dir)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in _TREE_SKIP_DIRS)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in _TREE_SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        )
         rel_root = os.path.relpath(root, repo_dir)
         depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
         indent = "  " * depth
@@ -142,12 +165,14 @@ def _build_repo_tree(repo_dir: str, max_files: int = 200) -> str:
         dir_flag = " [!]" if rel_root != "." and folder_name in _TREE_FLAG_DIRS else ""
         lines.append(f"{indent}{folder_name}/{dir_flag}")
         for fname in sorted(files):
+            if fname in _TREE_SKIP_FILES:
+                continue
+            if not is_path_within(os.path.join(root, fname), resolved_root, root_resolved=True):
+                continue
             ext = os.path.splitext(fname)[1]
             file_flag = (
                 " [!]" if ext in _TREE_FLAG_EXTS else ""
             )
-            if fname in _TREE_SKIP_FILES:
-                continue
             if total >= max_files:
                 lines.append(f"{indent}  ... (超过 {max_files} 个文件，已截断)")
                 return "\n".join(lines)

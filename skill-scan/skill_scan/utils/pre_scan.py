@@ -10,6 +10,7 @@ import os
 import re
 
 from skill_scan.utils.loging import logger
+from skill_scan.utils.path_safety import is_path_within, resolve_root
 from skill_scan.utils.text_decoder import TextDecodeError, read_text_file
 
 # Candidate patterns: regex matches do not establish execution or data flow.
@@ -135,14 +136,22 @@ def pre_scan(repo_dir: str) -> str:
     findings: list[dict] = []
     # Collect file paths for later reference cross-checks (issue #631)
     all_files: list[str] = []
+    resolved_root = resolve_root(repo_dir)
 
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in _SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _SKIP_FILES:
                 continue
             ext = os.path.splitext(fname)[1].lower()
             fpath = os.path.join(root, fname)
+            if not is_path_within(fpath, resolved_root, root_resolved=True):
+                continue
             rel_path = os.path.relpath(fpath, repo_dir)
             all_files.append(rel_path)
 
@@ -238,7 +247,12 @@ def pre_scan(repo_dir: str) -> str:
     # from the flagged dirs (dependency/cache/build)? Such references mean payloads
     # hidden there would execute at runtime (issues #630/#631)
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in _SKIP_DIRS
+            and is_path_within(os.path.join(root, d), resolved_root, root_resolved=True)
+        ]
         for fname in files:
             if fname in _SKIP_FILES:
                 continue
@@ -246,6 +260,8 @@ def pre_scan(repo_dir: str) -> str:
             if ext in _BYTECODE_EXTS or ext in _SKIP_EXTS:
                 continue
             fpath = os.path.join(root, fname)
+            if not is_path_within(fpath, resolved_root, root_resolved=True):
+                continue
             try:
                 if os.path.getsize(fpath) > _MAX_FILE_SIZE:
                     continue
