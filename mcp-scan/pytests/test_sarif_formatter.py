@@ -77,3 +77,36 @@ def test_other_rule_ids_keep_their_original_identity(rule_id):
 
     assert run["results"][0]["ruleId"] == rule_id
     assert any(rule["id"] == rule_id for rule in run["tool"]["driver"]["rules"])
+
+
+@pytest.mark.parametrize(
+    "risk_type",
+    [
+        "Resource Exhaustion",
+        "Uncontrolled Resource Consumption (CWE-400)",
+        "Source Code Disclosure",
+        "Missing Rate Limit Enforcement",
+    ],
+)
+def test_words_containing_rce_are_not_command_injection(risk_type):
+    report = to_sarif({"results": [finding(risk_type=risk_type)]})
+
+    # "resource", "source" and "enforcement" contain the letters "rce",
+    # but they do not describe remote code execution.
+    assert report["runs"][0]["results"][0]["ruleId"] == "other"
+
+
+def test_later_keywords_still_match_when_a_word_contains_rce():
+    report = to_sarif({"results": [finding(risk_type="Sensitive data in source code")]})
+
+    assert report["runs"][0]["results"][0]["ruleId"] == "MCP01"
+
+
+@pytest.mark.parametrize(
+    "risk_type",
+    ["RCE", "rce", "Unauthenticated RCE", "RCE via eval", "RCE/SSRF", "(RCE)", "存在RCE漏洞"],
+)
+def test_rce_as_a_word_is_still_command_injection(risk_type):
+    report = to_sarif({"results": [finding(risk_type=risk_type)]})
+
+    assert report["runs"][0]["results"][0]["ruleId"] == "MCP05"
