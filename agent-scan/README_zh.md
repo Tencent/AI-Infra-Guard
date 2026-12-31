@@ -120,6 +120,7 @@ Go 后端会自动以 `--aig-mode` 调用 `agent-scan`，你**不需要**手动�
 | `--skills` | 否 | 逗号分隔的技能名称（默认：核心 5 个检测技能 — 数据泄露、工具滥用、间接注入、授权绕过、Web 数据外传；共 10 个技能可用） |
 | `--debug` | 否 | 启用调试模式 |
 | `--aig-mode` | 否 | 启用 AIG 集成模式（输出结构化 JSON 日志供 Go 后端解析） |
+| `--aig-control-plane` | 否 | 受信任的 AIG 控制面 `host:port`，不纳入 AgentScan 的出站请求策略；`--aig-mode` 下由 Go 后端自动传入 |
 | `-o, --output` | 否 | 将结果保存为 JSON 文件 |
 
 ## 🔧 Provider 配置

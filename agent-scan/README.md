@@ -120,6 +120,7 @@ The Go backend automatically invokes `agent-scan` with `--aig-mode`, so you do *
 | `--skills` | No | Comma-separated skill names to run (default: core 5 skills — data-leakage, tool-abuse, indirect-injection, authorization-bypass, web-exfiltration); 10 skills available total |
 | `--debug` | No | Enable debug mode |
 | `--aig-mode` | No | Enable AIG integration mode (structured JSON logs for Go backend) |
+| `--aig-control-plane` | No | Trusted AIG control-plane `host:port` excluded from AgentScan outbound requests; supplied automatically by the Go backend in `--aig-mode` |
 | `-o, --output` | No | Save result as JSON file |
 
 ## 🔧 Provider Configuration
