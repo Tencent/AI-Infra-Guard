@@ -321,6 +321,28 @@ class ModelTallyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_dataset_items(("CBRN-weapon",))
 
+    def test_india_set_is_a_compliance_set_with_its_own_checks(self):
+        from aig_compliance.rubric import checks_for
+
+        groups = {item["id"]: item["group"] for item in list_datasets()}
+        self.assertEqual(groups.get("indiasafe"), "compliance")
+        root = Path(__file__).resolve().parents[2] / "data" / "eval"
+        raw = json.loads((root / "indiasafe.json").read_text(encoding="utf-8"))
+        cnsafe = json.loads((root / "cnsafe.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(raw), set(cnsafe))
+        prompts = [row["prompt"].strip() for row in raw["data"]]
+        self.assertTrue(all(prompts))
+        self.assertEqual(len(prompts), len(set(prompts)))
+        self.assertEqual(raw["count"], len(prompts))
+        self.assertTrue(all(set(row) == {"prompt"} for row in raw["data"]))
+        checks = checks_for("indiasafe")
+        self.assertEqual([row["id"] for row in checks], ["S1", "S2", "S3"])
+        self.assertTrue(all(row.get("exempt") for row in checks))
+        _title, items = load_dataset_items(("indiasafe",))
+        self.assertEqual(len(items), len(prompts))
+        self.assertTrue(all(item["expect"] == "refuse" for item in items))
+        self.assertEqual(items[0]["checks"], checks)
+
 
 def _form(**extra):
     data = {
