@@ -20,6 +20,7 @@ package database
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -44,20 +45,22 @@ type User struct {
 
 // Session 会话表（一个会话对应一个任务）
 type Session struct {
-	ID             string         `gorm:"primaryKey;column:id" json:"id"` // 会话ID，也是任务ID
-	Username       string         `gorm:"column:username;not null" json:"username"`
-	Title          string         `gorm:"column:title" json:"title"`
-	TaskType       string         `gorm:"column:task_type;not null" json:"task_type"`          // 任务类型
-	Content        string         `gorm:"column:content;not null" json:"content"`              // 任务内容
-	Params         datatypes.JSON `gorm:"column:params" json:"params"`                         // 任务参数
-	Attachments    datatypes.JSON `gorm:"column:attachments" json:"attachments"`               // 附件
-	Status         string         `gorm:"column:status;not null;default:'todo'" json:"status"` // todo, doing, done, error
-	AssignedAgent  string         `gorm:"column:assigned_agent" json:"assigned_agent"`         // 分配的Agent
-	CountryIsoCode string         `gorm:"column:contry_iso_code" json:"countryIsoCode"`        // 标识语言
-	StartedAt      *int64         `gorm:"column:started_at" json:"started_at"`                 // 时间戳毫秒级
-	CompletedAt    *int64         `gorm:"column:completed_at" json:"completed_at"`             // 时间戳毫秒级
-	CreatedAt      int64          `gorm:"column:created_at;not null" json:"created_at"`        // 时间戳毫秒级
-	UpdatedAt      int64          `gorm:"column:updated_at;not null" json:"updated_at"`        // 时间戳毫秒级
+	ID              string         `gorm:"primaryKey;column:id" json:"id"` // 会话ID，也是任务ID
+	Username        string         `gorm:"column:username;not null" json:"username"`
+	Title           string         `gorm:"column:title" json:"title"`
+	TaskType        string         `gorm:"column:task_type;not null" json:"task_type"`            // 任务类型
+	Content         string         `gorm:"column:content;not null" json:"content"`                // 任务内容
+	Params          datatypes.JSON `gorm:"column:params" json:"params"`                           // 任务参数
+	Attachments     datatypes.JSON `gorm:"column:attachments" json:"attachments"`                 // 附件
+	Status          string         `gorm:"column:status;not null;default:'todo'" json:"status"`   // todo, doing, done, error
+	AssignedAgent   string         `gorm:"column:assigned_agent" json:"assigned_agent"`           // 分配的Agent
+	ParentSessionID string         `gorm:"column:parent_session_id" json:"parentSessionId"`       // 由哪个任务重扫/复验而来
+	RescanKind      string         `gorm:"column:rescan_kind;default:'normal'" json:"rescanKind"` // normal | rescan | reverify
+	CountryIsoCode  string         `gorm:"column:contry_iso_code" json:"countryIsoCode"`          // 标识语言
+	StartedAt       *int64         `gorm:"column:started_at" json:"started_at"`                   // 时间戳毫秒级
+	CompletedAt     *int64         `gorm:"column:completed_at" json:"completed_at"`               // 时间戳毫秒级
+	CreatedAt       int64          `gorm:"column:created_at;not null" json:"created_at"`          // 时间戳毫秒级
+	UpdatedAt       int64          `gorm:"column:updated_at;not null" json:"updated_at"`          // 时间戳毫秒级
 
 	// 关联关系
 	User     User          `gorm:"foreignKey:Username" json:"user"`
@@ -96,6 +99,190 @@ func (s *TaskStore) ResetRunningTasks() error {
 	}).Error
 }
 
+// GetReverifyChildren returns internal re-verify derived sessions.
+func (s *TaskStore) GetReverifyChildren() ([]*Session, error) {
+	var sessions []*Session
+	err := s.db.Where("rescan_kind = ? AND parent_session_id IS NOT NULL AND parent_session_id <> ''", "reverify").Find(&sessions).Error
+	if err != nil {
+		return nil, err
+	}
+	return sessions, nil
+}
+
+// GetSessionReverifyMeta returns the rescan kind and parent of a session.
+// Terminal-event handling uses it to decide whether a row is an internal
+// re-verify task before entering the claim transaction, so normal tasks never
+// depend on that transaction. Params are read by the claim itself.
+func (s *TaskStore) GetSessionReverifyMeta(id string) (kind, parent string, err error) {
+	var session Session
+	if err := s.db.Select("rescan_kind", "parent_session_id").Where("id = ?", id).Take(&session).Error; err != nil {
+		return "", "", err
+	}
+	return session.RescanKind, session.ParentSessionID, nil
+}
+
+// HasActiveChild reports whether a derived session created from parentID with
+// the given rescan kind is still pending or running. Rescan creation uses this
+// to reject duplicate concurrent requests instead of launching the same heavy
+// scan twice.
+func (s *TaskStore) HasActiveChild(parentID string, kind string) (bool, error) {
+	if parentID == "" || kind == "" {
+		return false, nil
+	}
+	var count int64
+	err := s.db.Model(&Session{}).
+		Where("parent_session_id = ? AND rescan_kind = ? AND status IN ?", parentID, kind, []string{"todo", "doing"}).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// HasActiveReverifyChild reports whether an active re-verify child for the same
+// (target, cve) already exists, so duplicate requests cannot launch the same
+// scan several times and write conflicting conclusions.
+func (s *TaskStore) HasActiveReverifyChild(parentID, target, cve string) (bool, error) {
+	if parentID == "" || target == "" || cve == "" {
+		return false, nil
+	}
+	var children []*Session
+	err := s.db.Select("params").
+		Where("parent_session_id = ? AND rescan_kind = ? AND status IN ?", parentID, "reverify", []string{"todo", "doing"}).
+		Find(&children).Error
+	if err != nil {
+		return false, err
+	}
+	for _, c := range children {
+		var p struct {
+			Target string `json:"reverify_target"`
+			CVE    string `json:"reverify_cve"`
+		}
+		if len(c.Params) == 0 || json.Unmarshal(c.Params, &p) != nil {
+			continue
+		}
+		if p.Target == target && p.CVE == cve {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// HasReverifyConclusion reports whether a conclusion for derivedID was already
+// written onto sourceID. Orphan cleanup uses it to avoid writing a second
+// conclusion for a leftover row.
+func (s *TaskStore) HasReverifyConclusion(sourceID, derivedID string) (bool, error) {
+	if sourceID == "" || derivedID == "" {
+		return false, nil
+	}
+	messages, err := s.GetSessionEventsByType(sourceID, "reverifyResult")
+	if err != nil {
+		return false, err
+	}
+	for _, m := range messages {
+		var event struct {
+			Result struct {
+				DerivedSessionID string `json:"derivedSessionId"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(m.EventData, &event); err != nil {
+			continue
+		}
+		if event.Result.DerivedSessionID == derivedID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ResetPendingChildren marks derived tasks left in todo by a crash as error, so
+// a half-created child cannot block future rescans of its source.
+func (s *TaskStore) ResetPendingChildren() error {
+	now := time.Now().UnixMilli()
+	return s.db.Model(&Session{}).
+		Where("parent_session_id IS NOT NULL AND parent_session_id <> '' AND status = ?", "todo").
+		Updates(map[string]interface{}{
+			"status":       "error",
+			"updated_at":   now,
+			"completed_at": &now,
+		}).Error
+}
+
+// ConcludeReverify atomically removes an internal re-verify derived session and
+// appends the conclusion built by build to its source session, in one
+// transaction. Deleting the derived row is the claim: when several terminal
+// paths race (result event, error event, terminate, agent disconnect, restart),
+// exactly one caller gets claimed=true and therefore exactly one conclusion is
+// written. Claiming and writing the conclusion share a transaction, so a crash
+// can never leave a source waiting without its conclusion. When the source
+// session no longer exists the derived task is still removed, but conclusion is
+// nil. The decision to conclude comes from the DB row, not from client-supplied
+// in-memory params. Transient SQLite busy/locked errors are retried.
+func (s *TaskStore) ConcludeReverify(id string, build func(sourceID string, params datatypes.JSON) *TaskMessage) (sourceID string, conclusion *TaskMessage, claimed bool, err error) {
+	if id == "" {
+		return "", nil, false, nil
+	}
+	const attempts = 3
+	for attempt := 0; attempt < attempts; attempt++ {
+		var txSource string
+		var txConclusion *TaskMessage
+		var txClaimed bool
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			var session Session
+			selectErr := tx.Select("rescan_kind", "parent_session_id", "params").Where("id = ?", id).Take(&session).Error
+			if errors.Is(selectErr, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if selectErr != nil {
+				return selectErr
+			}
+			if session.RescanKind != "reverify" || session.ParentSessionID == "" {
+				return nil
+			}
+
+			// Delete dependent messages first so the claim stays valid if
+			// foreign-key enforcement is ever enabled.
+			if err := tx.Where("session_id = ?", id).Delete(&TaskMessage{}).Error; err != nil {
+				return err
+			}
+			// The conditional delete is the claim; a concurrent terminal path
+			// sees zero affected rows and must not write a second conclusion.
+			res := tx.Where("id = ? AND rescan_kind = ?", id, "reverify").Delete(&Session{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			txSource, txClaimed = session.ParentSessionID, true
+
+			var source Session
+			if err := tx.Select("id").Where("id = ?", txSource).Take(&source).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if build == nil {
+				return nil
+			}
+			txConclusion = build(txSource, session.Params)
+			if txConclusion == nil {
+				return nil
+			}
+			txConclusion.CreatedAt = time.Now().UnixMilli()
+			if err := tx.Create(txConclusion).Error; err != nil {
+				return err
+			}
+			return nil
+		})
+		if err == nil {
+			return txSource, txConclusion, txClaimed, nil
+		}
+		if attempt < attempts-1 {
+			time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
+		}
+	}
+	return "", nil, false, err
+}
+
 // Init 自动迁移任务相关表结构
 func (s *TaskStore) Init() error {
 	if err := s.db.AutoMigrate(&User{}, &Session{}, &TaskMessage{}); err != nil {
@@ -111,6 +298,8 @@ func (s *TaskStore) createIndexes() error {
 		"CREATE INDEX IF NOT EXISTS idx_sessions_username_created ON sessions(username, created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_sessions_username_tasktype ON sessions(username, task_type)",
 		"CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
+		"CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id)",
+		"CREATE INDEX IF NOT EXISTS idx_sessions_rescan_kind ON sessions(rescan_kind)",
 		// TaskMessage 表索引
 		"CREATE INDEX IF NOT EXISTS idx_taskmessages_session_timestamp ON task_messages(session_id, timestamp)",
 		"CREATE INDEX IF NOT EXISTS idx_taskmessages_session_type ON task_messages(session_id, type)",
@@ -382,7 +571,7 @@ func (s *TaskStore) SearchUserSessionsSimple(username string, searchParams Simpl
 
 	// 如果有查询关键词，在多个字段中搜索
 	if searchParams.Query != "" {
-		query = query.Where("title LIKE ? OR content LIKE ? OR task_type LIKE ?",
+		query = query.Where("(title LIKE ? OR content LIKE ? OR task_type LIKE ?)",
 			"%"+searchParams.Query+"%",
 			"%"+searchParams.Query+"%",
 			"%"+searchParams.Query+"%")
@@ -411,20 +600,26 @@ func (s *TaskStore) SearchUserSessionsSimple(username string, searchParams Simpl
 func (s *TaskStore) visibleSessionsQuery(username string) *gorm.DB {
 	query := s.db.Model(&Session{})
 
+	var visible *gorm.DB
 	if username == publicUserUsername || username == "" {
-		return query.Where(
-			"username = ? OR username = ? OR share = ?",
+		visible = query.Where(
+			"(username = ? OR username = ? OR share = ?)",
 			publicUserUsername,
 			demoTestUsername,
 			true,
 		)
+	} else {
+		visible = query.Where(
+			"(username = ? OR username = ?)",
+			username,
+			demoTestUsername,
+		)
 	}
 
-	return query.Where(
-		"username = ? OR username = ?",
-		username,
-		demoTestUsername,
-	)
+	// Re-verify derived tasks are internal and must not appear in lists/search.
+	// The column is nullable for old rows, so NULL is only excluded when it is
+	// explicitly 'reverify'.
+	return visible.Where("(rescan_kind IS NULL OR rescan_kind <> ?)", "reverify")
 }
 
 // SimpleSearchParams 简化搜索参数结构
