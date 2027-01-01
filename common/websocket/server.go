@@ -128,7 +128,7 @@ func RunWebServer(options *version.Options) {
 				context.String(403, "Forbidden")
 				return
 			}
-			context.File(filepath.Join("uploads", path))
+			context.File(filepath.Join(fileConfig.UploadDir, path))
 		})
 		// 1. 知识库模块
 		knowledge := v1.Group("/knowledge")
