@@ -412,6 +412,11 @@ func versionCheck(version string) string {
 	if version == "latest" {
 		return "999"
 	}
+	// Canonical SemVer already carries meaningful prerelease labels and build
+	// metadata. Preserve it before normalizing legacy version spellings below.
+	if _, err := vv.NewSemver(version); err == nil {
+		return version
+	}
 	// 正则替换所有单词
 	compile := regexp.MustCompile(`[A-Za-z]+`)
 	if compile.MatchString(version) {
