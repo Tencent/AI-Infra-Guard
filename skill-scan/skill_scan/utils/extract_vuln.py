@@ -160,7 +160,9 @@ class VulnerabilityExtractor:
     def __init__(self):
         self.pattern = re.compile(
             r"<vuln>\s*(.*?)\s*</vuln>",
-            re.DOTALL,  # Make . match all characters, including newlines
+            # Make . match all characters, including newlines. Models often
+            # emit <Vuln>; a case-sensitive match drops the whole finding.
+            re.DOTALL | re.IGNORECASE,
         )
 
     def extract_vulnerabilities(self, text: str) -> list[dict[str, Any]]:
@@ -301,7 +303,7 @@ class VulnerabilityExtractor:
 
     def _extract_tag_content(self, text: str, tag: str) -> str | None:
         """Extract the content of the given tag, with any CDATA wrapper stripped."""
-        pattern = re.compile(rf"<{tag}>\s*(.*?)\s*</{tag}>", re.DOTALL)
+        pattern = re.compile(rf"<{tag}>\s*(.*?)\s*</{tag}>", re.DOTALL | re.IGNORECASE)
         match = pattern.search(text)
         if not match:
             return None

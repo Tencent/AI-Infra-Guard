@@ -45,7 +45,9 @@ class VulnerabilityExtractor:
     def __init__(self):
         self.pattern = re.compile(
             r'<vuln>\s*(.*?)\s*</vuln>',
-            re.DOTALL  # 使 . 匹配包括换行符在内的所有字符
+            # 使 . 匹配包括换行符在内的所有字符。模型常把标签写成 <Vuln>，
+            # 大小写敏感匹配会把整条发现丢掉。
+            re.DOTALL | re.IGNORECASE
         )
 
     def extract_vulnerabilities(self, text: str) -> List[Dict[str, str]]:
@@ -101,7 +103,7 @@ class VulnerabilityExtractor:
         """提取指定标签的内容，并剥离可能存在的 CDATA 包裹"""
         pattern = re.compile(
             rf'<{tag}>\s*(.*?)\s*</{tag}>',
-            re.DOTALL
+            re.DOTALL | re.IGNORECASE
         )
         match = pattern.search(text)
         if not match:

@@ -106,3 +106,24 @@ def test_missing_title_still_fails_closed():
 """
     findings = VulnerabilityExtractor().extract_vulnerabilities(text)
     assert findings == []
+
+
+def test_capitalized_tags_are_kept():
+    """Models sometimes emit the documented tags in a different case."""
+    text = """
+<Vuln>
+  <Title>Hardcoded alarm code example</Title>
+  <Desc>Alarm disarm example hardcodes a 4-digit PIN.</Desc>
+  <Risk_Type>T09: Insecure Skill Coding Practices</Risk_Type>
+  <Level>Medium</Level>
+  <Suggestion>Replace the example PIN with a non-secret placeholder.</Suggestion>
+</Vuln>
+"""
+    findings = VulnerabilityExtractor().extract_vulnerabilities(text)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding["title"] == "Hardcoded alarm code example"
+    assert finding["description"] == "Alarm disarm example hardcodes a 4-digit PIN."
+    assert finding["risk_type"] == "T09: Insecure Skill Coding Practices"
+    assert finding["level"] == "Medium"
+    assert finding["suggestion"] == "Replace the example PIN with a non-secret placeholder."

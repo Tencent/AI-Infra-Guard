@@ -33,3 +33,22 @@ def test_extract_result_returns_first_finding():
         "<vuln><title>b</title><desc>d2</desc><risk_type>r</risk_type></vuln>"
     )
     assert extract_result(text)["title"] == "a"
+
+
+def test_capitalized_tags_are_kept():
+    # XML tag names are not case-sensitive in the reports models actually emit.
+    # Matching only the lowercase spellings drops an otherwise complete finding.
+    text = (
+        "<Vuln><Title>t</Title><Desc>d</Desc><Risk_Type>r</Risk_Type>"
+        "<Level>High</Level><Suggestion>s</Suggestion></Vuln>"
+    )
+    results = VulnerabilityExtractor().extract_vulnerabilities(text)
+    assert results == [
+        {
+            "title": "t",
+            "description": "d",
+            "risk_type": "r",
+            "level": "High",
+            "suggestion": "s",
+        }
+    ]
