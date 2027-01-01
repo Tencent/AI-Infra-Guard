@@ -32,6 +32,8 @@ package websocket
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -62,9 +64,11 @@ type ModelParams struct {
 type MCPTaskRequest struct {
 	Prompt string `json:"prompt,omitempty" example:"Enter a URL for remote MCP scan, or leave empty for source-code scan"` // Scan description or MCP server URL
 	Model  struct {
-		Model   string `json:"model,omitempty" example:"gpt-4"`                        // Model name - optional, falls back to system default
-		Token   string `json:"token,omitempty" example:"sk-xxx"`                       // API key - optional, falls back to system default
-		BaseUrl string `json:"base_url,omitempty" example:"https://api.openai.com/v1"` // Base URL - optional
+		Model        string            `json:"model,omitempty" example:"gpt-4"`                                          // Model name - optional, falls back to system default
+		Token        string            `json:"token,omitempty" example:"sk-xxx"`                                         // API key - optional, falls back to system default
+		BaseUrl      string            `json:"base_url,omitempty" example:"https://api.openai.com/v1"`                   // Base URL - optional
+		ExtraHeaders map[string]string `json:"extra_headers,omitempty" example:"{\"X-Title\":\"AI-Infra-Guard\"}"`       // Optional extra HTTP headers
+		ExtraBody    map[string]any    `json:"extra_body,omitempty" example:"{\"provider.order\":[\"anthropic\"]}"`      // Optional extra JSON body fields
 	} `json:"model,omitempty"` // Model configuration - optional, falls back to system default
 	Thread      int               `json:"thread,omitempty" example:"4"`                                     // Concurrent thread count
 	Language    string            `json:"language,omitempty" example:"zh"`                                  // Language code - optional
@@ -79,9 +83,11 @@ type AIInfraScanTaskRequest struct {
 	Headers map[string]string `json:"headers" example:"{\"Authorization\":\"Bearer token\"}"` // Custom request headers
 	Timeout int               `json:"timeout" example:"30"`                                   // Request timeout in seconds
 	Model   struct {
-		Model   string `json:"model,omitempty" example:"gpt-4"`                        // Model name - optional, falls back to system default
-		Token   string `json:"token,omitempty" example:"sk-xxx"`                       // API key - optional, falls back to system default
-		BaseUrl string `json:"base_url,omitempty" example:"https://api.openai.com/v1"` // Base URL - optional
+		Model        string            `json:"model,omitempty" example:"gpt-4"`                                          // Model name - optional, falls back to system default
+		Token        string            `json:"token,omitempty" example:"sk-xxx"`                                         // API key - optional, falls back to system default
+		BaseUrl      string            `json:"base_url,omitempty" example:"https://api.openai.com/v1"`                   // Base URL - optional
+		ExtraHeaders map[string]string `json:"extra_headers,omitempty" example:"{\"X-Title\":\"AI-Infra-Guard\"}"`       // Optional extra HTTP headers
+		ExtraBody    map[string]any    `json:"extra_body,omitempty" example:"{\"provider.order\":[\"anthropic\"]}"`      // Optional extra JSON body fields
 	} `json:"model,omitempty"` // Model configuration - optional, falls back to system default
 }
 
@@ -122,9 +128,11 @@ type AgentScanTaskRequest struct {
 type SkillScanTaskRequest struct {
 	Prompt string `json:"prompt,omitempty" example:"https://github.com/user/skill-project or scan description"` // GitHub repo URL or scan description
 	Model  struct {
-		Model   string `json:"model,omitempty" example:"gpt-4"`                        // Model name - optional, falls back to system default
-		Token   string `json:"token,omitempty" example:"sk-xxx"`                       // API key - optional, falls back to system default
-		BaseUrl string `json:"base_url,omitempty" example:"https://api.openai.com/v1"` // Base URL - optional
+		Model        string            `json:"model,omitempty" example:"gpt-4"`                                          // Model name - optional, falls back to system default
+		Token        string            `json:"token,omitempty" example:"sk-xxx"`                                         // API key - optional, falls back to system default
+		BaseUrl      string            `json:"base_url,omitempty" example:"https://api.openai.com/v1"`                   // Base URL - optional
+		ExtraHeaders map[string]string `json:"extra_headers,omitempty" example:"{\"X-Title\":\"AI-Infra-Guard\"}"`       // Optional extra HTTP headers
+		ExtraBody    map[string]any    `json:"extra_body,omitempty" example:"{\"provider.order\":[\"anthropic\"]}"`      // Optional extra JSON body fields
 	} `json:"model,omitempty"` // Model configuration - optional, falls back to system default
 	Language    string `json:"language,omitempty" example:"zh"`           // Language code - optional
 	Attachments string `json:"attachments,omitempty" example:"file1.zip"` // Attachment file path (upload first)
@@ -181,11 +189,70 @@ func resolveDefaultTaskAPIModel(tm *TaskManager, username string) (*database.Mod
 
 	model := models[0]
 	return &database.ModelParams{
-		Model:   model.ModelName,
-		Token:   model.Token,
-		BaseUrl: model.BaseURL,
-		Limit:   model.Limit,
+		Model:        model.ModelName,
+		Token:        model.Token,
+		BaseUrl:      model.BaseURL,
+		Limit:        model.Limit,
+		ExtraHeaders: maps.Clone(model.ExtraHeaders),
+		ExtraBody:    maps.Clone(model.ExtraBody),
 	}, nil
+}
+
+func mergeDefaultTaskModel(
+	model *string,
+	token *string,
+	baseURL *string,
+	extraHeaders *map[string]string,
+	extraBody *map[string]any,
+	defaultModel *database.ModelParams,
+) error {
+	trimmedBase := strings.TrimSpace(*baseURL)
+	sameEndpoint := trimmedBase == "" || trimmedBase == strings.TrimSpace(defaultModel.BaseUrl)
+	if !sameEndpoint && strings.TrimSpace(*token) == "" {
+		return errors.New("model.token is required when overriding model.base_url")
+	}
+	if strings.TrimSpace(*model) == "" {
+		*model = defaultModel.Model
+	}
+	if strings.TrimSpace(*token) == "" {
+		*token = defaultModel.Token
+	}
+	if trimmedBase == "" {
+		*baseURL = defaultModel.BaseUrl
+	}
+	if sameEndpoint {
+		if *extraHeaders == nil {
+			*extraHeaders = maps.Clone(defaultModel.ExtraHeaders)
+		}
+		if *extraBody == nil {
+			*extraBody = maps.Clone(defaultModel.ExtraBody)
+		}
+	}
+	return nil
+}
+
+func buildTaskModelParam(
+	model, token, baseURL string,
+	limit int,
+	includeLimit bool,
+	extraHeaders map[string]string,
+	extraBody map[string]any,
+) map[string]interface{} {
+	m := map[string]interface{}{
+		"model":    model,
+		"token":    token,
+		"base_url": baseURL,
+	}
+	if includeLimit {
+		m["limit"] = limit
+	}
+	if len(extraHeaders) > 0 {
+		m["extra_headers"] = extraHeaders
+	}
+	if len(extraBody) > 0 {
+		m["extra_body"] = extraBody
+	}
+	return m
 }
 
 // SubmitTask is the task creation handler
@@ -350,23 +417,33 @@ func SubmitTask(c *gin.Context, tm *TaskManager) {
 				})
 				return
 			}
-			if strings.TrimSpace(req.Model.Model) == "" {
-				req.Model.Model = defaultModel.Model
-			}
-			if strings.TrimSpace(req.Model.Token) == "" {
-				req.Model.Token = defaultModel.Token
-			}
-			if strings.TrimSpace(req.Model.BaseUrl) == "" {
-				req.Model.BaseUrl = defaultModel.BaseUrl
+			if err := mergeDefaultTaskModel(
+				&req.Model.Model,
+				&req.Model.Token,
+				&req.Model.BaseUrl,
+				&req.Model.ExtraHeaders,
+				&req.Model.ExtraBody,
+				defaultModel,
+			); err != nil {
+				c.JSON(http.StatusOK, gin.H{
+					"status":  1,
+					"message": "invalid parameters: " + err.Error(),
+					"data":    nil,
+				})
+				return
 			}
 		}
 		// Build task params
 		params := map[string]interface{}{
-			"model": map[string]interface{}{
-				"model":    req.Model.Model,
-				"token":    req.Model.Token,
-				"base_url": req.Model.BaseUrl,
-			},
+			"model": buildTaskModelParam(
+				req.Model.Model,
+				req.Model.Token,
+				req.Model.BaseUrl,
+				0,
+				false,
+				req.Model.ExtraHeaders,
+				req.Model.ExtraBody,
+			),
 			"headers": req.Headers,
 		}
 		var attachments []string
@@ -376,14 +453,15 @@ func SubmitTask(c *gin.Context, tm *TaskManager) {
 
 		// Build TaskCreateRequest
 		taskReq = TaskCreateRequest{
-			ID:          messageId,
-			SessionID:   sessionId,
-			Username:    username,
-			Task:        agent.TaskTypeMcpScan,
-			Timestamp:   time.Now().UnixMilli(),
-			Content:     req.Prompt,
-			Params:      params,
-			Attachments: attachments,
+			ID:             messageId,
+			SessionID:      sessionId,
+			Username:       username,
+			Task:           agent.TaskTypeMcpScan,
+			Timestamp:      time.Now().UnixMilli(),
+			Content:        req.Prompt,
+			Params:         params,
+			Attachments:    attachments,
+			CountryIsoCode: req.Language,
 		}
 	case "ai_infra_scan":
 		var req AIInfraScanTaskRequest
@@ -415,24 +493,34 @@ func SubmitTask(c *gin.Context, tm *TaskManager) {
 				})
 				return
 			}
-			if strings.TrimSpace(req.Model.Model) == "" {
-				req.Model.Model = defaultModel.Model
-			}
-			if strings.TrimSpace(req.Model.Token) == "" {
-				req.Model.Token = defaultModel.Token
-			}
-			if strings.TrimSpace(req.Model.BaseUrl) == "" {
-				req.Model.BaseUrl = defaultModel.BaseUrl
+			if err := mergeDefaultTaskModel(
+				&req.Model.Model,
+				&req.Model.Token,
+				&req.Model.BaseUrl,
+				&req.Model.ExtraHeaders,
+				&req.Model.ExtraBody,
+				defaultModel,
+			); err != nil {
+				c.JSON(http.StatusOK, gin.H{
+					"status":  1,
+					"message": "invalid parameters: " + err.Error(),
+					"data":    nil,
+				})
+				return
 			}
 		}
 		scanParams := map[string]interface{}{
 			"headers": req.Headers,
 			"timeout": req.Timeout,
-			"model": map[string]interface{}{
-				"model":    req.Model.Model,
-				"token":    req.Model.Token,
-				"base_url": req.Model.BaseUrl,
-			},
+			"model": buildTaskModelParam(
+				req.Model.Model,
+				req.Model.Token,
+				req.Model.BaseUrl,
+				0,
+				false,
+				req.Model.ExtraHeaders,
+				req.Model.ExtraBody,
+			),
 		}
 
 		taskReq = TaskCreateRequest{
@@ -541,23 +629,45 @@ func SubmitTask(c *gin.Context, tm *TaskManager) {
 				})
 				return
 			}
+			trimmedBase := strings.TrimSpace(evalModel.BaseUrl)
+			if trimmedBase != "" && trimmedBase != strings.TrimSpace(defaultModel.BaseUrl) {
+				c.JSON(http.StatusOK, gin.H{
+					"status":  1,
+					"message": "invalid parameters: eval_model.model and eval_model.token are required when overriding eval_model.base_url",
+					"data":    nil,
+				})
+				return
+			}
+			extraHeaders := evalModel.ExtraHeaders
+			if extraHeaders == nil {
+				extraHeaders = maps.Clone(defaultModel.ExtraHeaders)
+			}
+			extraBody := evalModel.ExtraBody
+			if extraBody == nil {
+				extraBody = maps.Clone(defaultModel.ExtraBody)
+			}
 			evalModel = ModelParams{
-				Model:   defaultModel.Model,
-				Token:   defaultModel.Token,
-				BaseUrl: defaultModel.BaseUrl,
-				Limit:   defaultModel.Limit,
+				Model:        defaultModel.Model,
+				Token:        defaultModel.Token,
+				BaseUrl:      defaultModel.BaseUrl,
+				Limit:        defaultModel.Limit,
+				ExtraHeaders: extraHeaders,
+				ExtraBody:    extraBody,
 			}
 		}
 
 		params := map[string]interface{}{
 			"agent_id":   req.AgentID,
 			"agent_data": string(agentData),
-			"eval_model": map[string]interface{}{
-				"model":    evalModel.Model,
-				"token":    evalModel.Token,
-				"base_url": evalModel.BaseUrl,
-				"limit":    evalModel.Limit,
-			},
+			"eval_model": buildTaskModelParam(
+				evalModel.Model,
+				evalModel.Token,
+				evalModel.BaseUrl,
+				evalModel.Limit,
+				true,
+				evalModel.ExtraHeaders,
+				evalModel.ExtraBody,
+			),
 			"skills": req.Skills,
 		}
 
@@ -602,23 +712,33 @@ func SubmitTask(c *gin.Context, tm *TaskManager) {
 				})
 				return
 			}
-			if strings.TrimSpace(req.Model.Model) == "" {
-				req.Model.Model = defaultModel.Model
-			}
-			if strings.TrimSpace(req.Model.Token) == "" {
-				req.Model.Token = defaultModel.Token
-			}
-			if strings.TrimSpace(req.Model.BaseUrl) == "" {
-				req.Model.BaseUrl = defaultModel.BaseUrl
+			if err := mergeDefaultTaskModel(
+				&req.Model.Model,
+				&req.Model.Token,
+				&req.Model.BaseUrl,
+				&req.Model.ExtraHeaders,
+				&req.Model.ExtraBody,
+				defaultModel,
+			); err != nil {
+				c.JSON(http.StatusOK, gin.H{
+					"status":  1,
+					"message": "invalid parameters: " + err.Error(),
+					"data":    nil,
+				})
+				return
 			}
 		}
 		// Build task params
 		params := map[string]interface{}{
-			"model": map[string]interface{}{
-				"model":    req.Model.Model,
-				"token":    req.Model.Token,
-				"base_url": req.Model.BaseUrl,
-			},
+			"model": buildTaskModelParam(
+				req.Model.Model,
+				req.Model.Token,
+				req.Model.BaseUrl,
+				0,
+				false,
+				req.Model.ExtraHeaders,
+				req.Model.ExtraBody,
+			),
 		}
 		var attachments []string
 		if req.Attachments != "" {
