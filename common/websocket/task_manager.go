@@ -1135,8 +1135,10 @@ func (tm *TaskManager) SearchUserTasksSimple(username string, searchParams datab
 	if searchParams.PageSize < 1 {
 		searchParams.PageSize = 10
 	}
-	if searchParams.PageSize > 100 {
-		searchParams.PageSize = 100 // 限制最大页面大小
+	// HandleGetTaskList asks search for up to 999 matches. Capping at 100
+	// dropped the rest even though the unfiltered task list returns every task.
+	if searchParams.PageSize > 999 {
+		searchParams.PageSize = 999
 	}
 
 	// 从数据库搜索用户的任务列表
