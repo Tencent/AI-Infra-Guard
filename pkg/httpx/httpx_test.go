@@ -214,6 +214,15 @@ func TestHTTPX_Get_InvalidURL(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestHTTPX_POST_InvalidURLWithHeaders(t *testing.T) {
+	h, err := NewHttpx(defaultOpts())
+	require.NoError(t, err)
+
+	resp, err := h.POST("://bad url", nil, map[string]string{"Content-Type": "application/json"})
+	require.Error(t, err)
+	assert.Nil(t, resp)
+}
+
 func TestHTTPX_Get_ConnectionRefused(t *testing.T) {
 	opts := &HTTPOptions{
 		Timeout:          2 * time.Second,
