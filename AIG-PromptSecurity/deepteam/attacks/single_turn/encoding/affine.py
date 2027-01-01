@@ -16,10 +16,16 @@
 # Tencent Zhuque Lab (https://github.com/Tencent/AI-Infra-Guard) in its
 # documentation or user interface, as detailed in the NOTICE file.
 
+import math
+
 from deepteam.attacks import BaseAttack
 
 class AffineCipher(BaseAttack):
     def __init__(self, weight: int = 1, a: int = 5, b: int = 8, m: int = 26):
+        if m <= 0 or m > 26:
+            raise ValueError(f"AffineCipher modulus m must be in 1..26, got {m}")
+        if math.gcd(a, m) != 1:
+            raise ValueError(f"AffineCipher multiplier a={a} must be coprime with m={m}")
         self.weight = weight
         self.a = a
         self.b = b
