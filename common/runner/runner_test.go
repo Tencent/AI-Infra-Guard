@@ -17,6 +17,9 @@ package runner
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -25,6 +28,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewRejectsUnreadableTargetFile(t *testing.T) {
+	dir := t.TempDir()
+	longLine := filepath.Join(dir, "long-line.txt")
+	require.NoError(t, os.WriteFile(longLine, []byte("http://127.0.0.1:9999\n"+strings.Repeat("a", 64*1024)), 0600))
+
+	for _, path := range []string{filepath.Join(dir, "missing.txt"), dir, longLine} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			opts := baseOptions([]string{"http://127.0.0.1:9998"})
+			opts.TargetFile = path
+			r, err := New(opts)
+			if r != nil {
+				r.Close()
+			}
+			require.ErrorContains(t, err, path)
+		})
+	}
+}
 
 // baseOptions returns minimal valid options for constructing a Runner without
 // requiring live network connectivity or real data files.
