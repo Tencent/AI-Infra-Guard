@@ -183,14 +183,7 @@ func HandleListFingerprints(c *gin.Context) {
 
 	// 6. 分页
 	total := len(filteredFingerprints)
-	start := (page - 1) * size
-	end := start + size
-	if start > total {
-		start = total
-	}
-	if end > total {
-		end = total
-	}
+	start, end := pageBounds(page, size, total)
 	items := filteredFingerprints[start:end]
 
 	// 7. 返回
@@ -445,14 +438,7 @@ func HandleListVulnerabilities() gin.HandlerFunc {
 		}
 		// 5. 分页
 		total := len(filteredVuls)
-		start := (page - 1) * size
-		end := start + size
-		if start > total {
-			start = total
-		}
-		if end > total {
-			end = total
-		}
+		start, end := pageBounds(page, size, total)
 		items := filteredVuls[start:end]
 
 		// 6. 返回
@@ -788,14 +774,7 @@ func HandleListEvaluations(c *gin.Context) {
 
 	// 6. 分页
 	total := len(filteredEvaluations)
-	start := (page - 1) * size
-	end := start + size
-	if start > total {
-		start = total
-	}
-	if end > total {
-		end = total
-	}
+	start, end := pageBounds(page, size, total)
 	items := filteredEvaluations[start:end]
 
 	// 7. 返回
