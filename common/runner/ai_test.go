@@ -145,3 +145,20 @@ func TestAnalyzeScreenshotNormalizesSeverity(t *testing.T) {
 		})
 	}
 }
+
+// Models sometimes capitalize the report tags. Matching only the lowercase
+// spellings leaves Severity empty, and the caller then drops the finding.
+func TestAnalyzeScreenshotCapitalizedTags(t *testing.T) {
+	model := &fakeScreenshotAnalysisModel{
+		events: []models.ChatStreamEvent{
+			{Text: "<result><Title>Exposure</Title><Details>Data exposed</Details><Severity>High</Severity><Summary>Unsafe</Summary></result>"},
+		},
+	}
+	_, info, summary, err := analyzeScreenshot("https://example.test", "", "en", []byte("screenshot"), model)
+	require.NoError(t, err)
+	require.NotNil(t, info)
+	assert.Equal(t, "high", info.Severity)
+	assert.Equal(t, "Exposure", info.Summary)
+	assert.Equal(t, "Data exposed", info.Details)
+	assert.Equal(t, "Unsafe", summary)
+}
