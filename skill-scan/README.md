@@ -65,7 +65,7 @@ aig-skill-scan --help
 | `--language` | Output language: `zh` / `en` | `zh` |
 | `--debug` | Enable debug mode | `false` |
 | `--aig-mode` | Enable AIG integration mode: run the three-stage pipeline and emit structured JSON to stdout for the Go backend (not needed for standalone use) | `false` |
-| `-o, --output` | Save the scan result to a file; **SARIF 2.1.0 JSON when `--aig-mode` is off, internal-schema JSON when it's on** | — |
+| `-o, --output` | Save the scan result to a file; **SARIF 2.1.0 JSON when `--aig-mode` is off, internal-schema JSON when it's on**. Without `-o`, the SARIF report is printed to stdout (not in `--aig-mode`) | stdout |
 
 > `--aig-mode` is intended for the AI-Infra-Guard platform backend. When enabled, it runs the three-stage pipeline (Info Collection → Code Audit → Vulnerability Review) and writes `newPlanStep`/`statusUpdate`/`toolUsed` structured JSON lines to stdout; `-o` also saves the internal-schema JSON in this mode. Do **not** enable it when using `pip install` standalone — it will pollute your terminal with JSON.
 
