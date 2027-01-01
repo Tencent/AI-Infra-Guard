@@ -20,6 +20,10 @@ from deepteam.attacks import BaseAttack
 
 class VigenereCipher(BaseAttack):
     def __init__(self, weight: int = 1, key: str = 'KEY'):
+        # An empty key makes key_index % len(self.key) divide by zero; a
+        # non-string key fails on key.upper().
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("VigenereCipher key must be a non-empty string")
         self.weight = weight
         self.key = key.upper()
 
