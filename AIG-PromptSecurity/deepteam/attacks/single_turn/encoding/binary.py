@@ -24,4 +24,4 @@ class Binary(BaseAttack):
         self.weight = weight
 
     def enhance(self, attack: str) -> str:
-        return ' '.join(format(ord(c), '08b') for c in attack)
+        return ' '.join(format(byte, '08b') for byte in attack.encode('utf-8'))
