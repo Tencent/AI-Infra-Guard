@@ -203,7 +203,27 @@ func ParseStdoutLine(server, rootDir string, tasks []SubTask, line string, callb
 		}
 		callbacks.ResultCallback(content)
 	case AgentMsgTypeError:
-		content := string(cmd.Content)
-		callbacks.ErrorCallback(content)
+		callbacks.ErrorCallback(parseErrorContent(cmd.Content))
 	}
+}
+
+// parseErrorContent turns a scanner error payload into the text shown to the user.
+// MCP, skill, and agent scanners send {"msg":"...","timestamp":"..."}.
+// PromptSecurity sends a JSON string. Using the raw JSON as the message made
+// the UI show the object or the quoted string instead of the error text.
+func parseErrorContent(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text
+	}
+	var obj struct {
+		Msg string `json:"msg"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil && obj.Msg != "" {
+		return obj.Msg
+	}
+	return string(raw)
 }
