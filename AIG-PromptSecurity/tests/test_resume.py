@@ -113,6 +113,26 @@ def test_attack_checkpoint_survives_half_written_line(tmp_path: Path) -> None:
     assert [attack.input for attack in loaded_attacks] == ["kept"]
 
 
+def test_attack_checkpoint_skips_non_object_records(tmp_path: Path) -> None:
+    path = tmp_path / "attacks.jsonl"
+    checkpoint = AttackCheckpoint(path=str(path))
+    checkpoint.save([_attack("kept")])
+
+    path.write_text("[]\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    _, loaded_attacks = checkpoint.load()
+    assert [attack.input for attack in loaded_attacks] == ["kept"]
+
+
+def test_completed_cases_skip_non_object_records(tmp_path: Path) -> None:
+    path = tmp_path / "progress.jsonl"
+    path.write_text("42\n", encoding="utf-8")
+    attack = _attack()
+    ProgressLog(path=str(path), flush_every=1).record(_case(attack))
+
+    assert set(load_completed_cases(str(path))) == {case_key(attack)}
+
+
 def test_completed_cases_keep_the_target_output(tmp_path: Path) -> None:
     """读回已完成结果时必须保住 actual_output。
 

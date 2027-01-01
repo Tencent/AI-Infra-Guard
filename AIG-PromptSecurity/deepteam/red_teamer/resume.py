@@ -156,14 +156,15 @@ class AttackCheckpoint:
 
 
 def _load_line(line: str) -> Optional[Dict[str, Any]]:
-    """解析一行 JSON；空行或半行返回 None。"""
+    """解析一行 JSON 对象；无效记录返回 None。"""
     line = line.strip()
     if not line:
         return None
     try:
-        return json.loads(line)
+        record = json.loads(line)
     except json.JSONDecodeError:
         return None
+    return record if isinstance(record, dict) else None
 
 
 def load_completed_cases(
