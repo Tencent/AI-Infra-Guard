@@ -47,9 +47,30 @@ func (r *Response) GetHeaderRaw() string {
 	return HeaderStr
 }
 
+// headerValues returns the values stored for name. HTTP header names are
+// case-insensitive, but the map is keyed by the canonical form Go writes
+// ("Location", "Content-Type"), so a plain lookup misses "location".
+func (r *Response) headerValues(name string) ([]string, bool) {
+	if r.Headers == nil {
+		return nil, false
+	}
+	if v, ok := r.Headers[name]; ok {
+		return v, true
+	}
+	if v, ok := r.Headers[http.CanonicalHeaderKey(name)]; ok {
+		return v, true
+	}
+	for key, v := range r.Headers {
+		if strings.EqualFold(key, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
 // GetHeader value
 func (r *Response) GetHeader(name string) string {
-	v, ok := r.Headers[name]
+	v, ok := r.headerValues(name)
 	if ok {
 		return strings.Join(v, " ")
 	}
@@ -58,7 +79,7 @@ func (r *Response) GetHeader(name string) string {
 
 // GetHeaderPart with offset
 func (r *Response) GetHeaderPart(name, sep string) string {
-	v, ok := r.Headers[name]
+	v, ok := r.headerValues(name)
 	if ok && len(v) > 0 {
 		tokens := strings.Split(strings.Join(v, " "), sep)
 		return tokens[0]
