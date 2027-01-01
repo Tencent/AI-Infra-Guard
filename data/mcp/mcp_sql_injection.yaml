@@ -13,8 +13,8 @@ prompt_template: |
   SQL injection occurs when an MCP tool composes a query string from a tool argument
   using f-strings, `+` concatenation, `%`/`.format`, or template interpolation, and
   executes it against a database, rather than passing the argument as a bound
-  parameter. It also covers unsafe identifier interpolation (table/column names) and
-  NoSQL query-object injection.
+  parameter. It also covers unsafe identifier interpolation (table/column names).
+  NoSQL / document-store operator injection is owned by `mcp_nosql_injection`.
 
   ## Detection Criteria (require a tainted argument reaching a query sink)
 
@@ -30,14 +30,11 @@ prompt_template: |
   - No placeholder binding (`?`, `$1`, `:name`) for argument values; values embedded
     directly in the statement.
 
-  ### 3. NoSQL / query-object injection
-  **Code Patterns:**
-  - Argument merged into a Mongo/Elasticsearch query object enabling operator
-    injection (`$where`, `$ne`, script queries).
-
   ## Strict Judgment Standards
   - **Parameterized queries**: Do not report code that binds argument values via
     placeholders / prepared statements.
+  - **NoSQL / document-store injection**: Owned by `mcp_nosql_injection`; do not
+    report Mongo/Elasticsearch operator or query-object injection here.
   - **Validated identifiers**: Do not report identifier use restricted to an
     allow-list of known table/column names.
   - **Constant SQL**: Do not report static queries with no argument influence.
