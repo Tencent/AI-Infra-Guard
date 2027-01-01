@@ -22,7 +22,9 @@ package runner
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -274,6 +276,70 @@ func (r *Runner) initComponents() error {
 	return nil
 }
 
+// isExternalTargetURL reports whether rawURL targets a non-loopback host
+// (the condition advisory DSL rules express as is_internal=="true"). It checks
+// the parsed URL host so query, path, or domain-label substrings like
+// "ollama-localhost.corp.example.com" or "?redirect=http://localhost:3000"
+// cannot suppress external-exposure advisories, while IPv4 127.0.0.0/8, IPv6
+// ::1 (with optional zone ID), and RFC 6761 localhost/.localhost names are
+// recognized as local loopback.
+func isExternalTargetURL(rawURL string) bool {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" {
+		return true
+	}
+	if !strings.Contains(raw, "://") {
+		if strings.HasPrefix(raw, "//") {
+			raw = "http:" + raw
+		} else {
+			if !strings.HasPrefix(raw, "[") && !strings.ContainsAny(raw, "/?#") && strings.Count(raw, ":") >= 2 {
+				raw = "[" + raw + "]"
+			}
+			raw = "http://" + raw
+		}
+	}
+	u, err := url.Parse(escapeAuthorityIPv6Zone(raw))
+	if err != nil || u.Host == "" {
+		return true
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if idx := strings.IndexByte(host, '%'); idx != -1 {
+		host = host[:idx]
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return false
+	}
+	return true
+}
+
+// escapeAuthorityIPv6Zone percent-encodes raw '%' zone delimiters inside a
+// bracketed IPv6 host literal so url.Parse accepts both "[::1%lo0]" and RFC 6874 "[::1%25lo0]".
+func escapeAuthorityIPv6Zone(rawURL string) string {
+	schemeIdx := strings.Index(rawURL, "://")
+	if schemeIdx == -1 {
+		return rawURL
+	}
+	rest := rawURL[schemeIdx+3:]
+	authEnd := len(rest)
+	if idx := strings.IndexAny(rest, "/?#"); idx != -1 {
+		authEnd = idx
+	}
+	auth := rest[:authEnd]
+	openIdx := strings.IndexByte(auth, '[')
+	closeIdx := strings.IndexByte(auth, ']')
+	if openIdx == -1 || closeIdx <= openIdx || !strings.ContainsRune(auth[openIdx:closeIdx], '%') {
+		return rawURL
+	}
+	escaped := strings.ReplaceAll(auth[openIdx:closeIdx], "%", "%25")
+	return rawURL[:schemeIdx+3] + auth[:openIdx] + escaped + auth[closeIdx:] + rest[authEnd:]
+}
+
 // extractContent 处理 HTTP 响应并提取相关信息
 func (r *Runner) extractContent(fullUrl string, resp *httpx.Response, respTime string) {
 	builder := &strings.Builder{}
@@ -301,13 +367,7 @@ func (r *Runner) extractContent(fullUrl string, resp *httpx.Response, respTime s
 	// 内部指纹
 	fpResults := r.fpEngine.RunFpReqs(fullUrl, 10, faviconHash)
 	ads := make([]vulstruct.VersionVul, 0)
-	isInternal := true
-	if strings.Contains(fullUrl, "127.0.0.1") {
-		isInternal = false
-	}
-	if strings.Contains(fullUrl, "localhost") {
-		isInternal = false
-	}
+	isInternal := isExternalTargetURL(fullUrl)
 	if len(fpResults) > 0 {
 		for _, item := range fpResults {
 			builder.WriteString("[")
