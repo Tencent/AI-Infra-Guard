@@ -25,6 +25,7 @@ from cli.aig_logger import (
     newPlanStep, statusUpdate, toolUsed, actionLog, resultUpdate
 )
 from deepteam.plugin_system import PluginManager
+from cli.credentials import apply_env_credentials
 from cli.models import create_model
 from cli.plugin_commands import list_plugins, load_plugins_from_args, show_plugin_template, validate_plugin, auto_discover_plugins
 from cli.red_team_runner import RedTeamRunner
@@ -118,6 +119,14 @@ def main():
         exit(0)
 
     # 初始化模型
+    # The Go agent passes model keys via AIG_* environment variables so they are
+    # not exposed on the command line; explicit CLI flags still take precedence.
+    apply_env_credentials(args)
+    if not (args.base_url and args.api_key and args.model and args.max_concurrent):
+        raise ValueError(
+            "base_url, api_key, model and max_concurrent are required "
+            "(as CLI flags or AIG_MODEL_API_KEYS/AIG_EVAL_API_KEY environment variables)"
+        )
     models = []
     lengths = list(map(len, (args.base_url, args.api_key, args.model, args.max_concurrent)))
     if len(set(lengths)) != 1:

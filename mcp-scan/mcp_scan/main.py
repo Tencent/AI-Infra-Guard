@@ -214,12 +214,27 @@ async def main() -> None:
                     key, value = header_item.split("=", 1)
                     headers[key.strip()] = value.strip()
                 else:
-                    logger.warning(f"Ignored invalid header format: {header_item}")
+                    logger.warning("Ignored invalid header format (expected key:value)")
             except Exception as e:
-                logger.warning(f"Failed to parse header {header_item}: {e}")
+                logger.warning(f"Failed to parse header: {e}")
 
-        if headers:
-            logger.info(f"Custom headers: {headers}")
+    # The Go agent passes headers through the environment so they never appear
+    # on the command line. Values are not logged: they often carry credentials.
+    env_headers = os.getenv("AIG_MCP_HEADERS", "").strip()
+    if env_headers:
+        try:
+            parsed_headers = json.loads(env_headers)
+        except json.JSONDecodeError as exc:
+            logger.warning(f"Ignored AIG_MCP_HEADERS: {exc}")
+        else:
+            if isinstance(parsed_headers, dict):
+                for key, value in parsed_headers.items():
+                    headers[str(key).strip()] = str(value).strip()
+            else:
+                logger.warning("Ignored AIG_MCP_HEADERS: expected a JSON object")
+
+    if headers:
+        logger.info(f"Custom header names: {sorted(headers.keys())}")
 
     if not args.aig_mode:
         print(_BANNER)

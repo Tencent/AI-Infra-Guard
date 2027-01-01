@@ -147,15 +147,26 @@ func (m *McpTask) Execute(ctx context.Context, request TaskRequest, callbacks Ta
 	argv = append(argv, "run", "--no-project", "main.py")
 	argv = append(argv, "--model", params.Model.Model)
 	argv = append(argv, "--base_url", params.Model.BaseUrl)
-	argv = append(argv, "--api_key", params.Model.Token)
+	// mcp-scan reads LLM_API_KEY from the environment when --api_key is absent.
+	// Keeping the key out of argv means it never shows up in ps or the command log.
+	// Only set it when non-empty so an inherited LLM_API_KEY still works.
+	var credentialEnv []string
+	if params.Model.Token != "" {
+		credentialEnv = append(credentialEnv, "LLM_API_KEY="+params.Model.Token)
+	}
 	argv = append(argv, "--prompt", params.Content)
 	argv = append(argv, "--debug")
 	argv = append(argv, "--aig-mode")
 	argv = append(argv, "--language", language)
-	if params.Headers != nil {
-		for k, v := range params.Headers {
-			argv = append(argv, "--header", fmt.Sprintf("%s:%s", k, v))
+	// MCP headers often carry auth credentials (Authorization, X-Api-Key).
+	// Pass them as JSON through the environment instead of argv, so they are
+	// not exposed via ps / /proc or the command log.
+	if len(params.Headers) > 0 {
+		headersJSON, err := json.Marshal(params.Headers)
+		if err != nil {
+			return fmt.Errorf("encode mcp headers: %v", err)
 		}
+		credentialEnv = append(credentialEnv, "AIG_MCP_HEADERS="+string(headersJSON))
 	}
 
 	var taskTitles []string
@@ -215,6 +226,6 @@ func (m *McpTask) Execute(ctx context.Context, request TaskRequest, callbacks Ta
 	}
 	err = utils.RunCmdWithContext(ctx, mcpDir, uvBin, argv, func(line string) {
 		ParseStdoutLine(m.Server, mcpDir, tasks, line, callbacks, &config, false)
-	})
+	}, credentialEnv...)
 	return err
 }

@@ -103,7 +103,7 @@ func (tm *TaskManager) AddTask(req *TaskCreateRequest, traceID string) error {
 		Title:          tm.generateTaskTitle(req),
 		TaskType:       req.Task,
 		Content:        req.Content,
-		Params:         mustMarshalJSON(req.Params),
+		Params:         mustMarshalJSON(redactTaskParams(req.Params)),
 		Attachments:    mustMarshalJSON(req.Attachments),
 		Status:         TaskStatusDoing,
 		AssignedAgent:  "", // 预存时为空
@@ -175,7 +175,7 @@ func (tm *TaskManager) AddTaskApi(req *TaskCreateRequest) error {
 		Title:          tm.generateTaskTitle(req),
 		TaskType:       req.Task,
 		Content:        req.Content,
-		Params:         mustMarshalJSON(req.Params),
+		Params:         mustMarshalJSON(redactTaskParams(req.Params)),
 		Attachments:    mustMarshalJSON(req.Attachments),
 		Status:         TaskStatusTodo,
 		AssignedAgent:  "", // 预存时为空
@@ -384,19 +384,23 @@ func (tm *TaskManager) dispatchTask(sessionId string, traceID string) error {
 	}
 
 	// 6. 构造任务分配消息
-	taskMsg := WSMessage{
-		Type: WSMsgTypeTaskAssign,
-		Content: TaskContent{
-			SessionID:      task.SessionID,
-			TaskType:       task.Task,
-			Content:        task.Content,
-			Params:         enhancedParams,
-			Attachments:    task.Attachments,
-			Timeout:        3600,
-			CountryIsoCode: task.CountryIsoCode,
-		},
+	taskContent := TaskContent{
+		SessionID:      task.SessionID,
+		TaskType:       task.Task,
+		Content:        task.Content,
+		Params:         enhancedParams,
+		Attachments:    task.Attachments,
+		Timeout:        3600,
+		CountryIsoCode: task.CountryIsoCode,
 	}
-	log.Infof("任务分配消息: trace_id=%s, sessionId=%s, taskMsg=%+v", traceID, sessionId, taskMsg)
+	taskMsg := WSMessage{
+		Type:    WSMsgTypeTaskAssign,
+		Content: taskContent,
+	}
+	// 不要打印整条 taskMsg：Params 里包含 injected 的 agent_data（YAML，可能含
+	// provider api_key）以及 eval_model 等凭据，%+v 会把它们明文写进日志。
+	log.Infof("任务分配消息: trace_id=%s, sessionId=%s, taskType=%s, paramKeys=%d, attachments=%d",
+		traceID, sessionId, taskContent.TaskType, len(taskContent.Params), len(taskContent.Attachments))
 
 	// 7. 直接发送给 Agent（简化：无重试，无额外健康检查）
 	selectedAgent.stateMu.RLock()
@@ -1424,8 +1428,9 @@ func (tm *TaskManager) GetTaskDetail(sessionId string, username string, traceID 
 	} else {
 		params = make(map[string]interface{})
 	}
-	// Mask token fields in params to avoid leaking sensitive credentials
-	maskParamsToken(params)
+	// Redact credentials in params before returning them. New rows are already
+	// stored sanitized; this also covers sessions written before that change.
+	params = redactTaskParams(params)
 
 	// 构建返回数据
 	source, sourceLabel := resolveTaskSource(session)
@@ -1537,28 +1542,75 @@ func (tm *TaskManager) DownloadFile(sessionId string, fileUrl string, username s
 	return nil
 }
 
-// maskParamsToken masks sensitive token fields in task params before returning to the client.
-// It handles both single model object and list of model objects under the "model" key.
-func maskParamsToken(params map[string]interface{}) {
-	const masked = "********"
-	maskModel := func(m interface{}) {
-		if obj, ok := m.(map[string]interface{}); ok {
-			if _, has := obj["token"]; has {
-				obj["token"] = masked
-			}
-		}
+// maskedParamValue replaces any credential in a task's Params.
+const maskedParamValue = "********"
+
+// sensitiveParamKeys are JSON keys whose value is a credential. Matching is
+// case-insensitive so "api_key", "API-KEY" and "apiKey" are all covered.
+var sensitiveParamKeys = map[string]struct{}{
+	"token":         {},
+	"api_key":       {},
+	"apikey":        {},
+	"api-key":       {},
+	"access_token":  {},
+	"access-token":  {},
+	"access_key":    {},
+	"access-key":    {},
+	"secret":        {},
+	"api_secret":    {},
+	"api-secret":    {},
+	"client_secret": {},
+	"client-secret": {},
+	"password":      {},
+	"passwd":        {},
+	"authorization": {},
+	"private_key":   {},
+	"private-key":   {},
+}
+
+// rawSecretParamKeys hold free-form documents (agent YAML / JSON configs) that
+// can contain arbitrary provider credentials under names we cannot enumerate,
+// so the whole value is redacted.
+var rawSecretParamKeys = map[string]struct{}{
+	"agent_data":   {},
+	"agent_config": {},
+}
+
+// redactTaskParams returns a copy of params safe to persist or return to a
+// client: credential-bearing keys are replaced, recursively through nested
+// objects and arrays. It does not mutate the input, so callers can keep using
+// the original params to dispatch a task to the agent.
+func redactTaskParams(params map[string]interface{}) map[string]interface{} {
+	if params == nil {
+		return nil
 	}
-	if v, ok := params["model"]; ok {
-		switch val := v.(type) {
-		case map[string]interface{}:
-			maskModel(val)
-		case []interface{}:
-			for _, item := range val {
-				maskModel(item)
-			}
+	out := make(map[string]interface{}, len(params))
+	for key, value := range params {
+		lower := strings.ToLower(key)
+		if _, ok := rawSecretParamKeys[lower]; ok {
+			out[key] = maskedParamValue
+			continue
 		}
+		if _, ok := sensitiveParamKeys[lower]; ok {
+			out[key] = maskedParamValue
+			continue
+		}
+		out[key] = redactParamValue(value)
 	}
-	if v, ok := params["eval_model"]; ok {
-		maskModel(v)
+	return out
+}
+
+func redactParamValue(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		return redactTaskParams(typed)
+	case []interface{}:
+		out := make([]interface{}, len(typed))
+		for i, item := range typed {
+			out[i] = redactParamValue(item)
+		}
+		return out
+	default:
+		return value
 	}
 }

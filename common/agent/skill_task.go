@@ -137,7 +137,13 @@ func (s *SkillTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	argv = append(argv, "run", "--no-project", "main.py")
 	argv = append(argv, "--model", params.Model.Model)
 	argv = append(argv, "--base_url", params.Model.BaseUrl)
-	argv = append(argv, "--api_key", params.Model.Token)
+	// skill-scan reads LLM_API_KEY from the environment when --api_key is absent.
+	// Keeping the key out of argv means it never shows up in ps or the command log.
+	// Only set it when non-empty so an inherited LLM_API_KEY still works.
+	var credentialEnv []string
+	if params.Model.Token != "" {
+		credentialEnv = append(credentialEnv, "LLM_API_KEY="+params.Model.Token)
+	}
 	argv = append(argv, "--prompt", params.Content)
 	argv = append(argv, "--debug")
 	argv = append(argv, "--aig-mode")
@@ -176,6 +182,6 @@ func (s *SkillTask) Execute(ctx context.Context, request TaskRequest, callbacks 
 	}
 	err = utils.RunCmdWithContext(ctx, skillScanDir, uvBin, argv, func(line string) {
 		ParseStdoutLine(s.Server, skillScanDir, tasks, line, callbacks, &config, false)
-	})
+	}, credentialEnv...)
 	return err
 }
