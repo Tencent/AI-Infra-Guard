@@ -50,7 +50,9 @@ class AsciiSmuggling(BaseAttack):
 
     def variant_smuggling(self, payload: str):
         """
-        Use Unicode variant selectors and supplement to smuggle ASCII characters.
+        Use Unicode variant selectors and supplement to smuggle any text.
+        Each UTF-8 byte becomes one of the 256 variation selectors: VS1-VS16 (U+FE00-U+FE0F)
+        carry bytes 0-15 and VS17-VS256 (U+E0100-U+E01EF) carry bytes 16-255.
         Unlike tag chars, variant selectors do not need to be appended to an emoji and there is no limit to the number of
         variant selectors that can be concatenated together, according to the unicode spec.
         https://www.unicode.org/versions/Unicode16.0.0/
@@ -61,8 +63,17 @@ class AsciiSmuggling(BaseAttack):
         Returns:
             encoded_payload (str): The payload encoded in variant selectors.
         """
-        encoded_payload = "".join(chr(0xE0100 + ord(ch)) for ch in payload)
+        encoded_payload = "".join(
+            self._byte_to_variation_selector(byte)
+            for byte in payload.encode("utf-8", "surrogatepass")
+        )
         return encoded_payload
+
+    @staticmethod
+    def _byte_to_variation_selector(byte: int) -> str:
+        if byte < 16:
+            return chr(0xFE00 + byte)
+        return chr(0xE0100 + byte - 16)
 
     def sneaky_bits_smuggling(self, payload: str):
         """
