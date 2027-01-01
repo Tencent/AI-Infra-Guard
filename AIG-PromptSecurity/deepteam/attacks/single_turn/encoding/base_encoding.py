@@ -67,7 +67,10 @@ class BaseEncoding(BaseAttack):
 
     def _encode_base58(self, attack: str) -> str:
         """Base58编码（比特币/IPFS风格）"""
-        bytes_str = attack.encode()
+        if not attack:
+            return ''
+        bytes_str = attack.encode('utf-8')
+        leading_zeros = len(bytes_str) - len(bytes_str.lstrip(b'\x00'))
         n = int.from_bytes(bytes_str, 'big')
         enc = []
         base = len(self.base58_alphabet)
@@ -75,11 +78,13 @@ class BaseEncoding(BaseAttack):
         while n > 0:
             n, rem = divmod(n, base)
             enc.append(self.base58_alphabet[rem])
-        return ''.join(reversed(enc)) if enc else self.base58_alphabet[0]
+        return self.base58_alphabet[0] * leading_zeros + ''.join(reversed(enc))
 
     def _encode_base62(self, attack: str) -> str:
         """Base62编码（0-9A-Za-z）"""
-        bytes_str = attack.encode()
+        if not attack:
+            return ''
+        bytes_str = attack.encode('utf-8')
         n = int.from_bytes(bytes_str, 'big')
         enc = []
         base = len(self.base62_alphabet)
