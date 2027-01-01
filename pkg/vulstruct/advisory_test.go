@@ -500,3 +500,32 @@ func TestOpenWebUIRulesFollowGHSARanges(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenWebUICVE20246707FixedIn0_1_117 verifies that both the Chinese and
+// English CVE-2024-6707 rules report Open WebUI releases before 0.1.117
+// (KL-001-2024-006 / Open WebUI v0.1.117) and stop reporting on 0.1.117 and
+// later releases.
+func TestOpenWebUICVE20246707FixedIn0_1_117(t *testing.T) {
+	for _, dir := range []string{"../../data/vuln/open-webui", "../../data/vuln_en/open-webui"} {
+		ae := NewAdvisoryEngine()
+		require.NoError(t, ae.LoadFromDirectory(dir))
+		for version, want := range map[string]bool{
+			"0.1.105": true,
+			"0.1.116": true,
+			"0.1.117": false,
+			"0.6.5":   false,
+			"0.14.0":  false,
+		} {
+			advisories, err := ae.GetAdvisories("openwebui", version, false)
+			require.NoError(t, err)
+			got := false
+			for _, ad := range advisories {
+				if ad.Info.CVEName == "CVE-2024-6707" {
+					got = true
+					break
+				}
+			}
+			assert.Equal(t, want, got, "%s: CVE-2024-6707 on Open WebUI %s", dir, version)
+		}
+	}
+}
