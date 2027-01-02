@@ -54,6 +54,55 @@ _BANNER = """\
 ============================================================
 """
 
+EXIT_CODE_POLICY_VIOLATION = 2
+
+_SEVERITY_ALIASES: dict[str, str] = {
+    "critical": "critical",
+    "严重": "critical",
+    "high": "high",
+    "高危": "high",
+    "高": "high",
+    "medium": "medium",
+    "中危": "medium",
+    "中": "medium",
+    "low": "low",
+    "低危": "low",
+    "低": "low",
+}
+
+_SEVERITY_RANK: dict[str, int] = {
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
+
+
+def normalize_severity(level: object) -> str | None:
+    """Normalize a bilingual (EN/ZH) finding severity into low/medium/high/critical."""
+    if not isinstance(level, str):
+        return None
+    return _SEVERITY_ALIASES.get(level.strip().lower())
+
+
+def findings_at_or_above(result: object, threshold: str) -> list[dict[str, object]]:
+    """Return findings whose normalized severity meets or exceeds ``threshold``."""
+    min_rank = _SEVERITY_RANK.get(threshold.strip().lower())
+    if min_rank is None:
+        raise ValueError(f"Unsupported severity threshold: {threshold!r}")
+    if not isinstance(result, dict):
+        return []
+    vulns = result.get("results")
+    if not isinstance(vulns, list):
+        return []
+    matched: list[dict[str, object]] = []
+    for item in vulns:
+        if not isinstance(item, dict):
+            continue
+        norm = normalize_severity(item.get("level"))
+        if norm is not None and _SEVERITY_RANK[norm] >= min_rank:
+            matched.append(item)
+    return matched
 
 def resolve_runtime_override(args) -> tuple:
     """Resolve LLM override configuration from CLI args or environment variables.
@@ -155,6 +204,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="FILE",
         help="Save the scan result as a JSON file (optional, e.g. -o result.json)",
+    )
+
+    parser.add_argument(
+        "--fail-on",
+        default=None,
+        type=str.lower,
+        choices=["low", "medium", "high", "critical"],
+        help=(
+            "Exit with code 2 if any finding meets or exceeds this severity "
+            "threshold (useful for CI/CD gates)"
+        ),
     )
 
     return parser.parse_args(argv)
@@ -273,6 +333,14 @@ async def main() -> None:
         elif not args.aig_mode:
             # CLI standalone mode without -o: print SARIF JSON to stdout
             print(json.dumps(output_data, ensure_ascii=False, indent=2, default=str))
+        if args.fail_on:
+            violating = findings_at_or_above(result, args.fail_on)
+            if violating:
+                logger.warning(
+                    f"CI gate triggered (--fail-on {args.fail_on}): "
+                    f"{len(violating)} finding(s) at or above '{args.fail_on}'."
+                )
+                sys.exit(EXIT_CODE_POLICY_VIOLATION)
     except KeyboardInterrupt:
         print("\n\nTask interrupted by user.")
         logger.warning("Task interrupted by user")
