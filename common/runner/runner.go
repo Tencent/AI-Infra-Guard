@@ -358,6 +358,13 @@ func colorStatusCode(code int) string {
 	}
 }
 
+// hasHTTPScheme reports whether target already names its scheme. Testing for the
+// bare prefix "http" would also match hosts such as "httpbin.org" or
+// "http-gateway:8080", which have to be tried over both HTTP and HTTPS.
+func hasHTTPScheme(target string) bool {
+	return strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://")
+}
+
 // runHostRequest 尝试使用 HTTP 和 HTTPS 连接到主机
 func (r *Runner) runHostRequest(domain string) error {
 	retried := false
@@ -436,7 +443,7 @@ func (r *Runner) RunEnumeration() {
 	r.hm.Scan(func(k, _ []byte) error {
 		wg.Add()
 		target := string(k)
-		if !strings.HasPrefix(target, "http") {
+		if !hasHTTPScheme(target) {
 			go func() {
 				defer wg.Done()
 				r.rateLimiter.Take()
