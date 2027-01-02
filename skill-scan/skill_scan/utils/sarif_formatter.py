@@ -122,7 +122,7 @@ def _rule_metadata(rule_id: str, rule_name: str, language: str) -> dict[str, str
 
 def _fingerprint(rule_id: str, file_path: str, title: str) -> str:
     """Stable hash used for cross-scan de-duplication (SARIF partialFingerprints)."""
-    raw = f"{rule_id}:{file_path}:{title}".encode("utf-8")
+    raw = f"{rule_id}:{file_path}:{title}".encode()
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
@@ -210,28 +210,46 @@ def to_sarif(result_meta: dict[str, Any], tool_version: str = "0.0.0", language:
         if rule_id not in full_table:
             rules.append({"id": rule_id, "name": meta["name"], "shortDescription": {"text": meta["desc"]}})
 
+    run_properties: dict[str, Any] = {
+        "securityScore": result_meta.get("score"),
+        "primaryLanguage": result_meta.get("language"),
+        "llm": result_meta.get("llm"),
+        "startTime": result_meta.get("start_time"),
+        "endTime": result_meta.get("end_time"),
+    }
+    coverage = result_meta.get("coverage")
+    if isinstance(coverage, dict):
+        run_properties["auditCoverage"] = coverage
+
+    run_entry: dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": TOOL_NAME,
+                "version": tool_version,
+                "informationUri": INFORMATION_URI,
+                "rules": rules,
+            }
+        },
+        "results": results,
+        "properties": run_properties,
+    }
+    if isinstance(coverage, dict) and coverage.get("incomplete"):
+        notice = str(coverage.get("warning") or "Incomplete file coverage; unread portions are unaudited.")
+        run_entry["invocations"] = [
+            {
+                "executionSuccessful": True,
+                "toolExecutionNotifications": [
+                    {
+                        "level": "warning",
+                        "message": {"text": notice},
+                    }
+                ],
+            }
+        ]
+
     sarif_doc: dict[str, Any] = {
         "version": SARIF_VERSION,
         "$schema": SARIF_SCHEMA_URI,
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": TOOL_NAME,
-                        "version": tool_version,
-                        "informationUri": INFORMATION_URI,
-                        "rules": rules,
-                    }
-                },
-                "results": results,
-                "properties": {
-                    "securityScore": result_meta.get("score"),
-                    "primaryLanguage": result_meta.get("language"),
-                    "llm": result_meta.get("llm"),
-                    "startTime": result_meta.get("start_time"),
-                    "endTime": result_meta.get("end_time"),
-                },
-            }
-        ],
+        "runs": [run_entry],
     }
     return sarif_doc

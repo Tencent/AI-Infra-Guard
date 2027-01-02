@@ -87,6 +87,7 @@ packages = { find = { include = ["skill_scan*"] } }
 "skill_scan.tools.grep" = ["*.xml"]
 "skill_scan.tools.ls" = ["*.xml"]
 "skill_scan.tools.thinking" = ["*.xml"]
+"skill_scan.tools.triage" = ["*.xml"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["__pycache__", "*.pyc"]

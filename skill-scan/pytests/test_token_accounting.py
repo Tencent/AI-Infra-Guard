@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
+
 from skill_scan.agent.agent import Agent
 from skill_scan.utils.llm import LLM
 
@@ -88,7 +90,7 @@ def test_agent_scan_tracks_token_usage(monkeypatch, tmp_path: Path) -> None:
         )
 
     monkeypatch.setattr(llm, "chat_stream", fake_stream)
-    agent = Agent(llm=llm, language="en", enable_semantic_slicing=False)
+    agent = Agent(llm=llm, language="en")
 
     async def fake_execute_stage(*_args, **_kwargs):
         return llm.chat([{"role": "user", "content": "stage call"}], ret_usage=True)[0]
@@ -105,3 +107,65 @@ def test_agent_scan_tracks_token_usage(monkeypatch, tmp_path: Path) -> None:
     assert tu["total_tokens"] == 430
     assert tu["main_pipeline"]["total_tokens"] == 430
     assert tu["semantic_slice"]["total_tokens"] == 0
+    assert tu["systemone_triage"]["total_tokens"] == 0
+    assert tu["systemone_cost_usd"] == 0.0
+
+
+def test_agent_scan_aggregates_systemone_triage_usage_and_cost(
+    monkeypatch, tmp_path: Path
+) -> None:
+    (tmp_path / "SKILL.md").write_text("# Helper\n\nSafe docs.\n", encoding="utf-8")
+    llm = LLM("test-model", "k", "http://127.0.0.1:9/v1")
+
+    def fake_stream(_messages):
+        return (
+            "<verdict>normal</verdict><empty>",
+            {
+                "prompt_tokens": 200,
+                "cached_tokens": 100,
+                "completion_tokens": 40,
+                "total_tokens": 240,
+            },
+        )
+
+    monkeypatch.setattr(llm, "chat_stream", fake_stream)
+    agent = Agent(llm=llm, language="en", enable_systemone_triage=True)
+
+    async def fake_execute_stage(*_args, **_kwargs):
+        agent.dispatcher.triage_history.append(
+            {
+                "target": ".",
+                "granularity": "coarse",
+                "stats": {
+                    "calls": 3,
+                    "errors": 1,
+                    "input_tokens": 1200,
+                    "output_tokens": 60,
+                    "cost_usd": 0.0000504,
+                },
+            }
+        )
+        return llm.chat([{"role": "user", "content": "stage call"}], ret_usage=True)[0]
+
+    agent.pipeline.execute_stage = AsyncMock(side_effect=fake_execute_stage)
+    res1 = asyncio.run(agent.scan(str(tmp_path), "", language="en"))
+    tu1 = res1["token_usage"]
+    assert tu1["main_pipeline"]["total_tokens"] == 240
+    assert tu1["systemone_triage"]["calls"] == 3
+    assert tu1["systemone_triage"]["prompt_tokens"] == 1200
+    assert tu1["systemone_triage"]["completion_tokens"] == 60
+    assert tu1["systemone_triage"]["total_tokens"] == 1260
+    assert tu1["systemone_triage"]["usage_missing_calls"] == 1
+    assert tu1["systemone_cost_usd"] == pytest.approx(0.0000504)
+    assert tu1["total_tokens"] == 1500
+
+    # A second scan without triage calls must reset prior triage_history cleanly.
+    async def fake_execute_no_triage(*_args, **_kwargs):
+        return llm.chat([{"role": "user", "content": "stage call"}], ret_usage=True)[0]
+
+    agent.pipeline.execute_stage = AsyncMock(side_effect=fake_execute_no_triage)
+    res2 = asyncio.run(agent.scan(str(tmp_path), "", language="en"))
+    tu2 = res2["token_usage"]
+    assert tu2["systemone_triage"]["calls"] == 0
+    assert tu2["systemone_cost_usd"] == 0.0
+    assert tu2["total_tokens"] == 240
