@@ -1,0 +1,38 @@
+info:
+  name: arize-phoenix
+  author: A.I.G bot
+  severity: info
+  desc: Arize Phoenix is an open-source AI observability, tracing, and evaluation platform for LLM applications and agents.
+  metadata:
+    product: phoenix
+    vendor: arize-ai
+http:
+  - method: GET
+    path: '/'
+    matchers:
+      - body="content=\"Arize Phoenix\"" && body="AI Observability"
+      - body="<title>Arize Phoenix</title>"
+      - header="x-phoenix-server-version:"
+  - method: GET
+    path: '/arize_phoenix_version'
+    matchers:
+      - header="x-phoenix-server-version:"
+version:
+  - method: GET
+    path: '/arize_phoenix_version'
+    extractor:
+      part: body
+      group: 1
+      regex: '^\s*v?([0-9]+\.[0-9]+\.[0-9]+[^\s"<]*)\s*$'
+  - method: GET
+    path: '/arize-phoenix-version'
+    extractor:
+      part: body
+      group: 1
+      regex: '^\s*v?([0-9]+\.[0-9]+\.[0-9]+[^\s"<]*)\s*$'
+  - method: GET
+    path: '/'
+    extractor:
+      part: header
+      group: 1
+      regex: 'x-phoenix-server-version:\s*v?([0-9]+\.[0-9]+\.[0-9]+[^\r\n\s"]*)'

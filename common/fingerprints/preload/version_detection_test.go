@@ -219,3 +219,60 @@ func TestEvalFpVersionBundledDynamo(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "1.2.0", version)
 }
+
+func TestBundledMindsDBZenMLPhoenixFingerprints(t *testing.T) {
+	cases := []struct {
+		file, name, path, body, wantVersion string
+	}{
+		{
+			file:        "../../../data/fingerprints/mindsdb.yaml",
+			name:        "mindsdb",
+			path:        "/api/status",
+			body:        `{"mindsdb_version":"25.9.1.1","environment":"local","auth":{"confirmed":false,"http_auth_enabled":true,"provider":"local"}}`,
+			wantVersion: "25.9.1.1",
+		},
+		{
+			file:        "../../../data/fingerprints/zenml.yaml",
+			name:        "zenml",
+			path:        "/api/v1/info",
+			body:        `{"id":"f0989d58-4a1d-4d8e-9b67-111111111111","version":"0.94.6","deployment_type":"docker","database_type":"sqlite","auth_scheme":"OAUTH2_PASSWORD_BEARER"}`,
+			wantVersion: "0.94.6",
+		},
+		{
+			file:        "../../../data/fingerprints/arize-phoenix.yaml",
+			name:        "arize-phoenix",
+			path:        "/arize-phoenix-version",
+			body:        "v15.6.0\n",
+			wantVersion: "15.6.0",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.name == "arize-phoenix" && r.URL.Path == "/" {
+					_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Phoenix</title><meta name="title" content="Arize Phoenix" /><meta name="description" content="AI Observability & Evaluation" /></head></html>`))
+					return
+				}
+				if r.URL.Path == tc.path {
+					_, _ = w.Write([]byte(tc.body))
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+
+			data, err := os.ReadFile(tc.file)
+			assert.NoError(t, err)
+			fp, err := parser.InitFingerPrintFromData(data)
+			assert.NoError(t, err)
+
+			runner := New(newHTTPXForTest(t), parser.FingerPrints{*fp})
+			results := runner.RunFpReqs(server.URL, 1, 0)
+			if assert.Len(t, results, 1) {
+				assert.Equal(t, tc.name, results[0].Name)
+				assert.Equal(t, tc.wantVersion, results[0].Version)
+			}
+		})
+	}
+}

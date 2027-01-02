@@ -67,3 +67,59 @@ func TestRulesCoverGHSAAffectedReleases(t *testing.T) {
 		}
 	}
 }
+
+func TestMindsDBZenMLPhoenixAdvisoryBoundaries(t *testing.T) {
+	rules := []string{
+		"mindsdb/CVE-2025-68472",
+		"mindsdb/CVE-2026-27483",
+		"zenml/CVE-2025-8406",
+		"zenml/CVE-2026-68772",
+		"arize-phoenix/CVE-2026-53998",
+	}
+	for _, rel := range rules {
+		zh := readRuleFile(t, "../../data/vuln/"+rel+".yaml")
+		en := readRuleFile(t, "../../data/vuln_en/"+rel+".yaml")
+		require.Equal(t, zh.Info.FingerPrintName, en.Info.FingerPrintName, "%s info.name", rel)
+		require.Equal(t, zh.Info.CVEName, en.Info.CVEName, "%s info.cve", rel)
+		require.Equal(t, zh.Rule, en.Rule, "%s rule", rel)
+		require.Equal(t, zh.Info.Severity, en.Info.Severity, "%s severity", rel)
+		require.Equal(t, zh.Info.CVSS, en.Info.CVSS, "%s cvss", rel)
+	}
+
+	cases := []struct {
+		dir, pkg, cve, version string
+		want                   bool
+	}{
+		{"mindsdb", "mindsdb", "CVE-2026-27483", "25.9.1.0", true},
+		{"mindsdb", "mindsdb", "CVE-2026-27483", "25.9.1.1", false},
+		{"mindsdb", "mindsdb", "CVE-2025-68472", "25.9.1.1", true},
+		{"mindsdb", "mindsdb", "CVE-2025-68472", "25.11.1", false},
+		{"zenml", "zenml", "CVE-2025-8406", "0.80.9", false},
+		{"zenml", "zenml", "CVE-2025-8406", "0.83.0", true},
+		{"zenml", "zenml", "CVE-2025-8406", "0.84.2", false},
+		{"zenml", "zenml", "CVE-2026-68772", "0.94.6", true},
+		{"zenml", "zenml", "CVE-2026-68772", "0.95.0", true},
+		{"zenml", "zenml", "CVE-2026-68772", "0.96.2", true},
+		{"zenml", "zenml", "CVE-2026-68772", "0.96.3", false},
+		{"arize-phoenix", "arize-phoenix", "CVE-2026-53998", "12.9.0", false},
+		{"arize-phoenix", "arize-phoenix", "CVE-2026-53998", "15.6.0", true},
+		{"arize-phoenix", "arize-phoenix", "CVE-2026-53998", "15.7.0", false},
+	}
+
+	for _, root := range []string{"../../data/vuln/", "../../data/vuln_en/"} {
+		for _, c := range cases {
+			ae := NewAdvisoryEngine()
+			require.NoError(t, ae.LoadFromDirectory(root+c.dir))
+			ads, err := ae.GetAdvisories(c.pkg, c.version, false)
+			require.NoError(t, err)
+			matched := false
+			for _, ad := range ads {
+				if ad.Info.CVEName == c.cve {
+					matched = true
+					break
+				}
+			}
+			assert.Equal(t, c.want, matched, "%s%s: %s on %s %s", root, c.dir, c.cve, c.pkg, c.version)
+		}
+	}
+}
