@@ -37,7 +37,7 @@ import (
 
 func HandleList(root string, loadFile func(filePath string) (interface{}, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var allItems []interface{}
+		allItems := make([]interface{}, 0)
 		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil // skip entry on error
@@ -46,6 +46,9 @@ func HandleList(root string, loadFile func(filePath string) (interface{}, error)
 				item, err := loadFile(path)
 				if err != nil {
 					return err
+				}
+				if item == nil {
+					return nil
 				}
 				allItems = append(allItems, item)
 			}
