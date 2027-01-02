@@ -66,6 +66,7 @@ targets:
 - **Dify AI**：Dify 平台的应用对话接口
 - **Coze AI**：扣子（Coze）平台的机器人
 - **HTTP接口**：自定义 HTTP 对话端点（详见 [HTTP 接口配置指南](?menu=agent-scan-http-config)）
+- **WebSocket接口**：自定义 WebSocket（`ws://` / `wss://`）对话端点（详见 [WebSocket 接口](?menu=agent-scan-http-config#websocket-接口)）
 
 #### 基础配置（必填）
 
