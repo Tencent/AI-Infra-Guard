@@ -11,3 +11,10 @@ http:
     path: /webui/
     matchers:
       - body="<title>Milvus Management</title>" && body="milvus-logo"
+version:
+  - method: GET
+    path: '/metrics'
+    extractor:
+      part: body
+      group: 1
+      regex: 'milvus_build_info\{[^}]*version="([^"]+)"'
